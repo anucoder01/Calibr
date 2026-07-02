@@ -1,0 +1,238 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.summaryCard {
+  background-color: rgba(44, 158, 110, 0.1);
+  border: 1px solid var(--color-accent-teal);
+  border-radius: 8px;
+  padding: 20px;
+}
+
+.summaryHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--color-accent-teal);
+}
+
+.summaryTitle {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.summaryText {
+  color: var(--color-text-primary);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.citation {
+  color: var(--color-accent-teal);
+  text-decoration: none;
+  font-family: var(--font-display);
+  font-size: 13px;
+  background-color: rgba(44, 158, 110, 0.2);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.splitCanvas {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 24px;
+}
+
+.leftPane {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.rightPane {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel {
+  background-color: var(--color-surface-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 24px;
+}
+
+.panelTitle {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 16px 0;
+}
+
+.subtitle {
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+
+.chartWrapper {
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Counterfactual Table */
+.tableWrapper {
+  overflow-x: auto;
+}
+
+.cfTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.cfTable th, .cfTable td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cfTable th {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.requiredCell {
+  font-family: var(--font-display);
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.protectedRow {
+  background-color: rgba(229, 62, 62, 0.05);
+}
+
+.warningBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-accent-amber);
+  background-color: rgba(214, 158, 46, 0.1);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Local Explanation (LIME) */
+.limeContent {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.individualHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.idBadge {
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface-tertiary);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.outcomeBadge {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 4px;
+}
+
+.approved {
+  background-color: rgba(44, 158, 110, 0.2);
+  color: var(--color-accent-teal);
+}
+
+.rejected {
+  background-color: rgba(229, 62, 62, 0.2);
+  color: var(--color-accent-red);
+}
+
+.limeDesc {
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+
+.limeBarChart {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.limeBarRow {
+  display: grid;
+  grid-template-columns: 120px 1fr 40px;
+  align-items: center;
+  gap: 12px;
+}
+
+.limeBarLabel {
+  font-size: 13px;
+  color: var(--color-text-primary);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.limeBarTrack {
+  height: 16px;
+  background-color: var(--color-surface-tertiary);
+  border-radius: 2px;
+  display: flex;
+  position: relative;
+}
+
+.limeBarTrack::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: var(--border-color);
+}
+
+.limeBarFill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 300ms ease;
+}
+
+.limeBarValue {
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  text-align: right;
+}
+
+.emptyState {
+  color: var(--color-text-secondary);
+  text-align: center;
+  padding: 40px 0;
+  font-style: italic;
+}
+
+@media (max-width: 1199px) {
+  .splitCanvas {
+    grid-template-columns: 1fr;
+  }
+}
