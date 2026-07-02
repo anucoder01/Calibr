@@ -1,0 +1,93 @@
+.card {
+  background-color: var(--color-surface-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: all 150ms ease;
+}
+
+.card:hover {
+  border-color: var(--color-text-secondary);
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.tooltipWrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.helpIcon {
+  color: var(--color-text-secondary);
+  cursor: help;
+}
+
+.tooltip {
+  visibility: hidden;
+  opacity: 0;
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  margin-bottom: 8px;
+  background-color: var(--color-surface-tertiary);
+  color: var(--color-text-primary);
+  padding: 8px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  width: max-content;
+  max-width: 200px;
+  z-index: 10;
+  transition: opacity 150ms ease;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-color);
+}
+
+.tooltipWrapper:hover .tooltip {
+  visibility: visible;
+  opacity: 1;
+}
+
+.body {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.valueContainer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.thresholdDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.value {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sparklineContainer {
+  width: 80px;
+  height: 30px;
+}

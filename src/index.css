@@ -1,0 +1,83 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap');
+
+:root {
+  --color-surface-primary: #0F1117;
+  --color-surface-secondary: #1A1D27;
+  --color-surface-tertiary: #252A36;
+  --color-text-primary: #FFFFFF;
+  --color-text-secondary: #6B7280;
+  
+  --color-accent-red: #E53E3E;
+  --color-accent-amber: #D69E2E;
+  --color-accent-teal: #2C9E6E;
+
+  --font-display: 'IBM Plex Mono', monospace;
+  --font-body: 'Inter', sans-serif;
+
+  --border-color: #2D3748; /* Slight contrast for borders */
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: var(--color-surface-primary);
+  color: var(--color-text-primary);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.metric-text {
+  font-family: var(--font-display);
+}
+
+/* Animations */
+@keyframes pulseRotate {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.animate-spin-slow {
+  animation: pulseRotate 3s linear infinite;
+}
+
+.transition-fast {
+  transition: all 150ms ease;
+}
+
+.transition-smooth {
+  transition: all 200ms ease-out;
+}
+
+/* Scrollbar styling for dark mode */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-surface-primary);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-surface-tertiary);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-secondary);
+}
+
+/* Base interactive resets */
+button, input, select, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}

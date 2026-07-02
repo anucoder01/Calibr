@@ -1,0 +1,48 @@
+.topbar {
+  height: 60px;
+  background-color: var(--color-surface-secondary);
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  flex-shrink: 0;
+}
+
+.modelInfo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.modelBadge {
+  background-color: var(--color-surface-tertiary);
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.modelName {
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.aggregateScore {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.scoreLabel {
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+
+.scoreValue {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--color-accent-teal); /* Can be dynamic */
+}
