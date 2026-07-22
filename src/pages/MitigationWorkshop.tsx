@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Sliders, RefreshCw, CheckCircle2 } from 'lucide-react';
-import { FairnessPulse, PulseGroup } from '../components/ui/FairnessPulse';
+import { FairnessPulse, type PulseGroup } from '../components/ui/FairnessPulse';
 import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import styles from './MitigationWorkshop.module.css';
 

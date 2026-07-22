@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { VegaLite } from 'react-vega';
+import { VegaEmbed } from 'react-vega';
 import { AlertTriangle, Info } from 'lucide-react';
 import styles from './ExplainabilityView.module.css';
 
@@ -80,12 +80,10 @@ export const ExplainabilityView: React.FC = () => {
           <div className={styles.panel} id="shap-plot">
             <h3 className={styles.panelTitle}>Global Feature Importance (SHAP)</h3>
             <div className={styles.chartWrapper}>
-              <VegaLite 
-                spec={beeswarmSpec} 
-                data={{ table: shapData }} 
-                actions={false}
-                // Mock interaction due to react-vega event limitations without full datum setup
-                onNewView={(view) => {
+              <VegaEmbed 
+                spec={{ ...beeswarmSpec, data: { name: 'table', values: shapData } }}
+                options={{ actions: false }}
+                onEmbed={({ view }) => {
                   view.addEventListener('click', () => setSelectedPointId(Math.random() > 0.5 ? 1 : 2));
                 }}
               />

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { VegaLite } from 'react-vega';
+import { VegaEmbed } from 'react-vega';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid, Legend } from 'recharts';
 import { FileDown, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import jsPDF from 'jspdf';
@@ -136,7 +136,7 @@ export const MonitoringView: React.FC = () => {
           <div className={styles.panel}>
             <h3 className={styles.panelTitle}>Data & Fairness Drift Radar</h3>
             <div className={styles.chartWrapper}>
-               <VegaLite spec={radarSpec} actions={false} />
+               <VegaEmbed spec={radarSpec} options={{ actions: false }} />
             </div>
           </div>
         </div>
