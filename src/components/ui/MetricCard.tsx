@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { LineChart, Line, ResponsiveContainer, YAxis } from 'recharts';
 import { HelpCircle } from 'lucide-react';
+import { useSettings } from '../../contexts/SettingsContext';
 import styles from './MetricCard.module.css';
 
 export interface MetricData {
@@ -11,6 +12,8 @@ export interface MetricData {
   threshold: 'green' | 'amber' | 'red';
   description: string;
   format?: 'percent' | 'number' | 'ratio';
+  plainEnglishName?: string;
+  plainEnglishDescription?: string;
 }
 
 interface MetricCardProps {
@@ -19,6 +22,7 @@ interface MetricCardProps {
 
 export const MetricCard: React.FC<MetricCardProps> = ({ metric }) => {
   const [animatedValue, setAnimatedValue] = useState(0);
+  const { isPlainEnglishMode } = useSettings();
 
   useEffect(() => {
     // Simple count up animation
@@ -53,13 +57,18 @@ export const MetricCard: React.FC<MetricCardProps> = ({ metric }) => {
     return val.toFixed(2);
   };
 
+  const displayName = isPlainEnglishMode && metric.plainEnglishName ? metric.plainEnglishName : metric.name;
+  const displayDescription = isPlainEnglishMode && metric.plainEnglishDescription ? metric.plainEnglishDescription : metric.description;
+
   return (
     <div className={styles.card}>
       <div className={styles.header}>
-        <h3 className={styles.title}>{metric.name}</h3>
+        <h3 className={styles.title} style={{ color: isPlainEnglishMode ? 'var(--color-accent-teal)' : 'inherit' }}>
+          {displayName}
+        </h3>
         <div className={styles.tooltipWrapper}>
           <HelpCircle size={14} className={styles.helpIcon} />
-          <div className={styles.tooltip}>{metric.description}</div>
+          <div className={styles.tooltip}>{displayDescription}</div>
         </div>
       </div>
       
