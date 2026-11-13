@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { Lightbulb, CheckCircle2, AlertOctagon, AlertTriangle, ArrowRight, Check } from 'lucide-react';
 import type { MetricData } from './MetricCard';
 import type { PulseGroup } from './FairnessPulse';
-import { useSettings } from '../../contexts/SettingsContext';
+import { useSettings } from '../../contexts/useSettings';
 import styles from './RecommendationsPanel.module.css';
 
 interface Recommendation {
@@ -30,7 +31,6 @@ function generateRecommendations(
   const recs: Recommendation[] = [];
 
   const redMetrics = metrics.filter(m => m.threshold === 'red');
-  const amberMetrics = metrics.filter(m => m.threshold === 'amber');
   const lowestGroup = pulseGroups.length > 0 ? [...pulseGroups].sort((a, b) => a.score - b.score)[0] : null;
 
   // Critical: any RED metric
@@ -196,7 +196,7 @@ export const RecommendationsPanel: React.FC<RecommendationsPanelProps> = ({
         </div>
       ) : (
         <div className={styles.recommendationList}>
-          {recommendations.map((rec, i) => {
+          {recommendations.map((rec) => {
             const isChecked = checkedIds.has(rec.id);
             return (
               <div
@@ -240,8 +240,8 @@ export const RecommendationsPanel: React.FC<RecommendationsPanelProps> = ({
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                     {rec.actionLink ? (
-                      <a
-                        href={rec.actionLink}
+                      <Link
+                        to={rec.actionLink}
                         className={styles.stepAction}
                         style={{
                           background:
@@ -256,7 +256,7 @@ export const RecommendationsPanel: React.FC<RecommendationsPanelProps> = ({
                       >
                         {rec.actionLabel}
                         <ArrowRight size={12} />
-                      </a>
+                      </Link>
                     ) : (
                       <span
                         className={styles.stepAction}
