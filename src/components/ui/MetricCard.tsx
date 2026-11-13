@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { LineChart, Line, ResponsiveContainer, YAxis } from 'recharts';
 import { HelpCircle } from 'lucide-react';
-import { useSettings } from '../../contexts/SettingsContext';
+import { useSettings } from '../../contexts/useSettings';
 import styles from './MetricCard.module.css';
 
 export interface MetricData {
@@ -32,7 +32,8 @@ export const MetricCard: React.FC<MetricCardProps> = ({ metric }) => {
     
     const timer = setInterval(() => {
       start += increment;
-      if (start >= metric.value) {
+      const isComplete = metric.value >= 0 ? start >= metric.value : start <= metric.value;
+      if (isComplete) {
         setAnimatedValue(metric.value);
         clearInterval(timer);
       } else {

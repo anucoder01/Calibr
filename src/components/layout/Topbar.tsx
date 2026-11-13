@@ -1,15 +1,19 @@
 import React from 'react';
-import { useSettings } from '../../contexts/SettingsContext';
+import { useSettings } from '../../contexts/useSettings';
+import { useData } from '../../contexts/useData';
 import styles from './Topbar.module.css';
 
 export const Topbar: React.FC = () => {
   const { isPlainEnglishMode, togglePlainEnglishMode } = useSettings();
+  const { datasetName, fairnessResult } = useData();
+
+  const currentScore = fairnessResult.aggregateScore;
 
   return (
     <header className={styles.topbar}>
       <div className={styles.modelInfo}>
         <span className={styles.modelBadge}>V 1.2.4</span>
-        <span className={styles.modelName}>Credit Scoring Model (Prod)</span>
+        <span className={styles.modelName}>{datasetName}</span>
       </div>
       
       <div style={{ flex: 1, display: 'flex', justifyContent: 'flex-end', paddingRight: '24px', alignItems: 'center' }}>
@@ -51,7 +55,9 @@ export const Topbar: React.FC = () => {
 
       <div className={styles.aggregateScore}>
         <span className={styles.scoreLabel}>Aggregate Fairness Score</span>
-        <span className={styles.scoreValue}>84.2</span>
+        <span className={styles.scoreValue} style={{ color: currentScore >= 80 ? 'var(--color-accent-teal)' : currentScore >= 60 ? 'var(--color-accent-amber)' : 'var(--color-accent-red)' }}>
+          {currentScore.toFixed(1)}
+        </span>
       </div>
     </header>
   );

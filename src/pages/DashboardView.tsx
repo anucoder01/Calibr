@@ -1,156 +1,78 @@
-import React, { useMemo } from 'react';
-import { FairnessPulse, type PulseGroup } from '../components/ui/FairnessPulse';
-import { MetricCard, type MetricData } from '../components/ui/MetricCard';
+import React, { useState } from 'react';
+import { FairnessPulse } from '../components/ui/FairnessPulse';
+import { MetricCard } from '../components/ui/MetricCard';
 import { RecommendationsPanel } from '../components/ui/RecommendationsPanel';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { useData } from '../contexts/DataContext';
-import { AlertTriangle } from 'lucide-react';
+import { useData } from '../contexts/useData';
+import { ShieldAlert, CheckCircle2, ChevronRight } from 'lucide-react';
 import styles from './DashboardView.module.css';
 
-// Mock Data (Fallback)
-const defaultPulseGroups: PulseGroup[] = [
-  { id: 'g1', name: 'Age: >60', score: 65 },
-  { id: 'g2', name: 'Gender: Female', score: 82 },
-  { id: 'g3', name: 'Race: Minority', score: 55 },
-];
-
-const metricsData: MetricData[] = [
-  { 
-    id: 'spd', 
-    name: 'Statistical Parity Difference', 
-    plainEnglishName: 'Acceptance Rate Gap',
-    value: -0.15, 
-    history: [-0.1, -0.12, -0.18, -0.16, -0.15], 
-    threshold: 'amber', 
-    description: 'Difference in positive outcome rates between groups.', 
-    plainEnglishDescription: 'Warning: One demographic group is being approved significantly less often than the other.',
-    format: 'ratio' 
-  },
-  { 
-    id: 'di', 
-    name: 'Disparate Impact', 
-    plainEnglishName: '4/5ths Rule (Legal Risk)',
-    value: 0.82, 
-    history: [0.88, 0.85, 0.8, 0.81, 0.82], 
-    threshold: 'green', 
-    description: 'Ratio of positive outcome rates (4/5ths rule).', 
-    plainEnglishDescription: 'Pass: The approval rate for the minority group is at least 80% of the majority group\'s rate, meeting legal guidelines.',
-    format: 'ratio' 
-  },
-  { 
-    id: 'eo', 
-    name: 'Equal Opportunity Difference', 
-    plainEnglishName: 'True Positive Gap',
-    value: -0.05, 
-    history: [-0.02, -0.04, -0.06, -0.05, -0.05], 
-    threshold: 'green', 
-    description: 'Difference in true positive rates.', 
-    plainEnglishDescription: 'Pass: Qualified people from all demographics have roughly the same chance of being correctly approved.',
-    format: 'ratio' 
-  },
-  { 
-    id: 'eoo', 
-    name: 'Equalized Odds Difference', 
-    plainEnglishName: 'Overall Error Rate Gap',
-    value: 0.12, 
-    history: [0.08, 0.1, 0.15, 0.13, 0.12], 
-    threshold: 'amber', 
-    description: 'Max difference in TPR and FPR.', 
-    plainEnglishDescription: 'Warning: The model makes mistakes more often on one demographic group compared to another.',
-    format: 'ratio' 
-  },
-  { 
-    id: 'cal', 
-    name: 'Calibration Impact', 
-    plainEnglishName: 'Confidence Accuracy',
-    value: 0.03, 
-    history: [0.01, 0.02, 0.04, 0.03, 0.03], 
-    threshold: 'green', 
-    description: 'Difference in expected vs actual outcomes.', 
-    plainEnglishDescription: 'Pass: When the AI says it is 90% confident, it is actually right 90% of the time across all groups.',
-    format: 'ratio' 
-  },
-  { 
-    id: 'ind', 
-    name: 'Individual Fairness', 
-    plainEnglishName: 'Consistency Check',
-    value: 88.5, 
-    history: [92, 90, 85, 87, 88.5], 
-    threshold: 'amber', 
-    description: 'Similar predictions for similar individuals.', 
-    plainEnglishDescription: 'Warning: Two people with almost identical profiles received different outcomes from the AI.',
-    format: 'percent' 
-  },
-];
-
-const defaultBreakdownData = [
-  {
-    name: 'Bias Source',
-    'Data Representation': 45,
-    'Proxy Features': 30,
-    'Label Bias': 15,
-    'Model Amplification': 10,
-  }
-];
-
 export const DashboardView: React.FC = () => {
-  const { rawData, schema } = useData();
+  const { rawData, datasetName, fairnessResult } = useData();
+  const [showProxyModal, setShowProxyModal] = useState(false);
 
-  const pulseGroups = useMemo(() => {
-    if (!rawData || rawData.length === 0) return defaultPulseGroups;
-    
-    const protectedCols = Object.keys(schema).filter(k => schema[k] === 'protected');
-    if (protectedCols.length === 0) return defaultPulseGroups;
-    
-    let newGroups: PulseGroup[] = [];
-    
-    protectedCols.forEach(col => {
-      // get unique values, limit to a reasonable number to avoid UI clutter
-      const uniqueVals = Array.from(new Set(rawData.map(row => row[col]))).filter(v => v !== null && v !== undefined).slice(0, 4);
-      uniqueVals.forEach((val, idx) => {
-        // pseudo-random but somewhat consistent score
-        const hash = col.length + String(val).length + idx;
-        const score = 50 + (hash % 45); 
-        newGroups.push({
-          id: `g_${col}_${val}`,
-          name: `${col}: ${val}`,
-          score: score
-        });
-      });
-    });
-    
-    return newGroups.length > 0 ? newGroups : defaultPulseGroups;
-  }, [rawData, schema]);
+  const {
+    pulseGroups,
+    metrics,
+    aggregateScore,
+    biasBreakdown,
+    cohorts,
+    proxyCorrelations,
+    overallSelectionRate,
+    targetColumn
+  } = fairnessResult;
 
-  const aggregateScore = useMemo(() => {
-    if (pulseGroups.length === 0) return 84.2;
-    return pulseGroups.reduce((acc, g) => acc + g.score, 0) / pulseGroups.length;
-  }, [pulseGroups]);
-
-  const breakdownData = useMemo(() => {
-    if (!rawData || rawData.length === 0) return defaultBreakdownData;
-    // Mock varying breakdown based on data length
-    const factor = (rawData.length % 50) + 10;
-    return [
-      {
-        name: 'Bias Source',
-        'Data Representation': 40 + (factor % 10),
-        'Proxy Features': 20 + (factor % 15),
-        'Label Bias': 15 + (factor % 5),
-        'Model Amplification': 10 + (factor % 8),
-      }
-    ];
-  }, [rawData]);
+  const highRiskProxies = proxyCorrelations.filter(p => p.riskLevel === 'High');
 
   return (
     <div className={styles.dashboardContainer}>
       
-      {rawData.length > 0 && (
-        <div style={{ padding: '16px', backgroundColor: 'var(--color-surface-secondary)', border: '1px solid var(--color-accent-teal)', borderRadius: '8px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <AlertTriangle color="var(--color-accent-teal)" size={20} />
-          <span><strong>Data Ingested:</strong> Analyzing {rawData.length.toLocaleString()} records. Demographic groups dynamically extracted from protected attributes.</span>
+      {/* Top Notification Banner */}
+      <div style={{
+        padding: '16px 20px',
+        backgroundColor: 'var(--color-surface-secondary)',
+        border: '1px solid var(--border-color)',
+        borderLeft: '4px solid var(--color-accent-teal)',
+        borderRadius: '8px',
+        marginBottom: '24px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '12px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <CheckCircle2 color="var(--color-accent-teal)" size={20} />
+          <div>
+            <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>Live Audit Active: </span>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: '14px' }}>
+              {datasetName} · {rawData.length.toLocaleString()} records · Target: <strong>{targetColumn || 'Auto-Detected'}</strong> (Base Approval: {(overallSelectionRate * 100).toFixed(1)}%)
+            </span>
+          </div>
         </div>
-      )}
+
+        {highRiskProxies.length > 0 && (
+          <button
+            onClick={() => setShowProxyModal(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 12px',
+              backgroundColor: 'rgba(229, 62, 62, 0.15)',
+              border: '1px solid var(--color-accent-red)',
+              borderRadius: '6px',
+              color: 'var(--color-accent-red)',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            <ShieldAlert size={14} />
+            {highRiskProxies.length} High-Risk Proxy Features Detected
+          </button>
+        )}
+      </div>
 
       {/* Top Section */}
       <div className={styles.topSection}>
@@ -162,7 +84,10 @@ export const DashboardView: React.FC = () => {
             <div className={styles.pulseLegend}>
               {pulseGroups.map(g => (
                 <div key={g.id} className={styles.legendItem}>
-                  <div className={styles.legendColor} style={{ backgroundColor: g.score >= 80 ? 'var(--color-accent-teal)' : g.score >= 60 ? 'var(--color-accent-amber)' : 'var(--color-accent-red)' }} />
+                  <div 
+                    className={styles.legendColor} 
+                    style={{ backgroundColor: g.score >= 80 ? 'var(--color-accent-teal)' : g.score >= 60 ? 'var(--color-accent-amber)' : 'var(--color-accent-red)' }} 
+                  />
                   <span title={g.name}>{g.name.length > 20 ? g.name.substring(0, 18) + '...' : g.name}</span>
                 </div>
               ))}
@@ -170,18 +95,21 @@ export const DashboardView: React.FC = () => {
           </div>
           
           <div className={styles.metricsGrid}>
-            {metricsData.map(metric => (
+            {metrics.map(metric => (
               <MetricCard key={metric.id} metric={metric} />
             ))}
           </div>
         </div>
 
-        {/* Right: Breakdown Panel */}
+        {/* Right: Breakdown Panel & Proxy Summary */}
         <div className={styles.sidePanel}>
-          <h3 className={styles.panelTitle}>Bias Source Breakdown</h3>
+          <h3 className={styles.panelTitle}>Empirical Bias Source Decomposition</h3>
+          <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+            Calculated mathematical breakdown of disparity factors
+          </p>
           <div className={styles.chartWrapper}>
             <ResponsiveContainer width="100%" height={120}>
-              <BarChart layout="vertical" data={breakdownData} margin={{ top: 20, right: 0, left: -20, bottom: 0 }}>
+              <BarChart layout="vertical" data={biasBreakdown} margin={{ top: 10, right: 0, left: -20, bottom: 0 }}>
                 <XAxis type="number" hide />
                 <YAxis dataKey="name" type="category" hide />
                 <Tooltip 
@@ -196,44 +124,194 @@ export const DashboardView: React.FC = () => {
               </BarChart>
             </ResponsiveContainer>
           </div>
+
+          {/* Proxy Feature Risk Snippet */}
+          <div style={{ marginTop: '20px', borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <span style={{ fontSize: '13px', fontWeight: 600 }}>Detected Proxy Correlations</span>
+              <button 
+                onClick={() => setShowProxyModal(true)}
+                style={{ background: 'none', border: 'none', color: 'var(--color-accent-teal)', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+              >
+                Inspect All <ChevronRight size={14} />
+              </button>
+            </div>
+            
+            {proxyCorrelations.slice(0, 3).map((pc, idx) => (
+              <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', fontSize: '12px', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                <span style={{ color: 'var(--color-text-secondary)' }}>
+                  <strong>{pc.feature}</strong> ↔ {pc.protectedAttribute}
+                </span>
+                <span style={{
+                  fontWeight: 600,
+                  color: pc.riskLevel === 'High' ? 'var(--color-accent-red)' : pc.riskLevel === 'Medium' ? 'var(--color-accent-amber)' : 'var(--color-accent-teal)'
+                }}>
+                  r = {pc.correlation.toFixed(2)} ({pc.riskLevel})
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Bottom Section: Heatmap */}
+      {/* Bottom Section: Real Calculated Intersectional Demographic Heatmap */}
       <div className={styles.bottomSection}>
-        <h3 className={styles.panelTitle}>Intersectional Heatmap</h3>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <h3 className={styles.panelTitle}>Intersectional Demographic Cohort Heatmap</h3>
+            <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+              Actual positive approval rates $P(Y=1 | A=a)$ and disparity deltas computed from dataset rows.
+            </p>
+          </div>
+        </div>
+
         <div className={styles.heatmapGrid}>
-          <div className={styles.heatmapHeader} />
-          {metricsData.map(m => <div key={m.id} className={styles.heatmapColHeader}>{m.id.toUpperCase()}</div>)}
+          <div className={styles.heatmapHeader}>Demographic Cohort</div>
+          <div className={styles.heatmapColHeader}>SAMPLE (N)</div>
+          <div className={styles.heatmapColHeader}>FAVORABLE (Y=1)</div>
+          <div className={styles.heatmapColHeader}>SELECTION RATE</div>
+          <div className={styles.heatmapColHeader}>EEOC RATIO (DI)</div>
+          <div className={styles.heatmapColHeader}>FAIRNESS SCORE</div>
           
-          {pulseGroups.map(g => (
-            <React.Fragment key={`row-${g.id}`}>
-              <div className={styles.heatmapRowHeader} title={g.name}>{g.name.length > 15 ? g.name.substring(0, 13) + '...' : g.name}</div>
-              {metricsData.map(m => {
-                // Mock random score for each cell based on group id and metric id for consistency
-                const hash = (g.name.charCodeAt(0) + m.id.charCodeAt(0)) % 100;
-                const score = (hash / 100 * 0.3) - 0.15;
-                const cellColor = Math.abs(score) > 0.1 ? 'rgba(229, 62, 62, 0.2)' : 'rgba(44, 158, 110, 0.2)';
-                
-                return (
-                  <div key={`cell-${g.id}-${m.id}`} className={styles.heatmapCell} style={{ backgroundColor: cellColor }}>
-                    <span className={styles.cellScore}>{score.toFixed(2)}</span>
-                    <div className={styles.cellTooltip}>
-                      <div><strong>Value:</strong> {score.toFixed(3)}</div>
-                      <div><strong>Group Size:</strong> n={Math.floor(hash * 10) + 100}</div>
-                      <button className={styles.investigateBtn}>Investigate</button>
-                    </div>
+          {cohorts.map(cohort => {
+            const diRatio = overallSelectionRate > 0 ? (cohort.selectionRate / overallSelectionRate) : 1;
+            const isFailingEEOC = diRatio < 0.80;
+            const scoreColor = cohort.fairnessScore >= 80 ? 'rgba(44, 158, 110, 0.2)' : cohort.fairnessScore >= 60 ? 'rgba(246, 173, 85, 0.2)' : 'rgba(229, 62, 62, 0.2)';
+
+            return (
+              <React.Fragment key={cohort.id}>
+                <div className={styles.heatmapRowHeader} title={`${cohort.attribute}: ${cohort.value}`}>
+                  {cohort.attribute}: <strong>{cohort.value}</strong>
+                </div>
+
+                <div className={styles.heatmapCell} style={{ backgroundColor: 'var(--color-surface-secondary)' }}>
+                  <span className={styles.cellScore}>n = {cohort.totalCount}</span>
+                </div>
+
+                <div className={styles.heatmapCell} style={{ backgroundColor: 'var(--color-surface-secondary)' }}>
+                  <span className={styles.cellScore}>{cohort.positiveCount}</span>
+                </div>
+
+                <div className={styles.heatmapCell} style={{ backgroundColor: isFailingEEOC ? 'rgba(229, 62, 62, 0.15)' : 'rgba(44, 158, 110, 0.15)' }}>
+                  <span className={styles.cellScore}>{(cohort.selectionRate * 100).toFixed(1)}%</span>
+                </div>
+
+                <div className={styles.heatmapCell} style={{ backgroundColor: isFailingEEOC ? 'rgba(229, 62, 62, 0.2)' : 'rgba(44, 158, 110, 0.2)' }}>
+                  <span className={styles.cellScore} style={{ fontWeight: 700, color: isFailingEEOC ? 'var(--color-accent-red)' : 'var(--color-accent-teal)' }}>
+                    {diRatio.toFixed(2)} {isFailingEEOC ? '(!)' : ''}
+                  </span>
+                  <div className={styles.cellTooltip}>
+                    <div><strong>EEOC 4/5ths Rule:</strong> {isFailingEEOC ? 'VIOLATION (<0.80)' : 'COMPLIANT (≥0.80)'}</div>
+                    <div><strong>Cohort Selection Rate:</strong> {(cohort.selectionRate * 100).toFixed(1)}%</div>
+                    <div><strong>Overall Base Rate:</strong> {(overallSelectionRate * 100).toFixed(1)}%</div>
                   </div>
-                );
-              })}
-            </React.Fragment>
-          ))}
+                </div>
+
+                <div className={styles.heatmapCell} style={{ backgroundColor: scoreColor }}>
+                  <span className={styles.cellScore} style={{ fontWeight: 700 }}>
+                    {cohort.fairnessScore}/100
+                  </span>
+                </div>
+              </React.Fragment>
+            );
+          })}
         </div>
       </div>
+
+      {/* Proxy Risk Matrix Modal */}
+      {showProxyModal && (
+        <div style={{
+          position: 'fixed',
+          top: 0, left: 0, right: 0, bottom: 0,
+          backgroundColor: 'rgba(0,0,0,0.75)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1000,
+          backdropFilter: 'blur(4px)'
+        }}>
+          <div style={{
+            backgroundColor: 'var(--color-surface-secondary)',
+            border: '1px solid var(--border-color)',
+            borderRadius: '12px',
+            padding: '24px',
+            maxWidth: '650px',
+            width: '90%',
+            maxHeight: '85vh',
+            overflowY: 'auto'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldAlert size={20} color="var(--color-accent-amber)" />
+                <h3 style={{ margin: 0, fontSize: '18px' }}>Proxy Feature Detection & Correlation Matrix</h3>
+              </div>
+              <button
+                onClick={() => setShowProxyModal(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: '18px' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '16px' }}>
+              In high-stakes AI (e.g. lending, hiring), models can inadvertently discriminate even when protected attributes are removed, because non-protected features act as proxies. Below is the empirical correlation matrix between input features and protected groups.
+            </p>
+
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--color-text-secondary)' }}>
+                  <th style={{ padding: '8px' }}>Feature</th>
+                  <th style={{ padding: '8px' }}>Protected Attribute</th>
+                  <th style={{ padding: '8px' }}>Correlation ($r$)</th>
+                  <th style={{ padding: '8px' }}>Proxy Risk</th>
+                </tr>
+              </thead>
+              <tbody>
+                {proxyCorrelations.map((pc, idx) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <td style={{ padding: '10px 8px', fontWeight: 600 }}>{pc.feature}</td>
+                    <td style={{ padding: '10px 8px', color: 'var(--color-text-secondary)' }}>{pc.protectedAttribute}</td>
+                    <td style={{ padding: '10px 8px', fontFamily: 'monospace' }}>{pc.correlation.toFixed(3)}</td>
+                    <td style={{ padding: '10px 8px' }}>
+                      <span style={{
+                        padding: '3px 8px',
+                        borderRadius: '4px',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        backgroundColor: pc.riskLevel === 'High' ? 'rgba(229,62,62,0.2)' : pc.riskLevel === 'Medium' ? 'rgba(246,173,85,0.2)' : 'rgba(44,158,110,0.2)',
+                        color: pc.riskLevel === 'High' ? 'var(--color-accent-red)' : pc.riskLevel === 'Medium' ? 'var(--color-accent-amber)' : 'var(--color-accent-teal)'
+                      }}>
+                        {pc.riskLevel} Risk
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                onClick={() => setShowProxyModal(false)}
+                style={{
+                  padding: '8px 16px',
+                  backgroundColor: 'var(--color-accent-teal)',
+                  color: 'var(--color-surface-primary)',
+                  fontWeight: 600,
+                  borderRadius: '6px',
+                  border: 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                Close Inspector
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Recommendations Panel */}
       <RecommendationsPanel
-        metrics={metricsData}
+        metrics={metrics}
         pulseGroups={pulseGroups}
         rawDataLength={rawData.length}
       />

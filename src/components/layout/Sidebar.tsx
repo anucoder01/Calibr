@@ -17,7 +17,7 @@ export const Sidebar: React.FC = () => {
     <aside className={styles.sidebar}>
       <div className={styles.sidebarHeader}>
         <Box className={styles.navIcon} size={24} color="var(--color-accent-teal)" />
-        <span className={styles.logoText} style={{ marginLeft: 12 }}>XAI Toolkit</span>
+        <span className={styles.logoText} style={{ marginLeft: 12, fontWeight: 700, letterSpacing: '-0.02em' }}>Calibr</span>
       </div>
       <nav className={styles.sidebarNav}>
         {navItems.map((item) => {
