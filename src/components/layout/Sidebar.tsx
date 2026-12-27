@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { UploadCloud, LayoutDashboard, BrainCircuit, SlidersHorizontal, Activity, Box } from 'lucide-react';
+import { UploadCloud, LayoutDashboard, BrainCircuit, SlidersHorizontal, Activity, Box, History } from 'lucide-react';
 import clsx from 'clsx';
 import styles from './Sidebar.module.css';
 
@@ -10,6 +10,7 @@ const navItems = [
   { path: '/explain', label: 'Explainability', icon: BrainCircuit },
   { path: '/mitigation', label: 'Mitigation', icon: SlidersHorizontal },
   { path: '/monitoring', label: 'Monitoring', icon: Activity },
+  { path: '/history', label: 'Audit History', icon: History },
 ];
 
 export const Sidebar: React.FC = () => {

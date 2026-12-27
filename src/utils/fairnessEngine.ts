@@ -48,6 +48,7 @@ export interface FairnessAnalysisResult {
     riskLevel: 'High' | 'Medium' | 'Low';
   }>;
 }
+export interface FairnessThresholds { spd: number; di: number; eo: number; ind: number }
 
 /**
  * Determine if a value indicates a favorable outcome (e.g. approved, 1, true).
@@ -77,7 +78,8 @@ function euclideanDistance(a: number[], b: number[]): number {
  */
 export function computeFairnessAnalysis(
   data: any[],
-  schema: RoleMapping
+  schema: RoleMapping,
+  thresholds: FairnessThresholds = { spd: 0.05, di: 0.8, eo: 0.05, ind: 90 }
 ): FairnessAnalysisResult {
   if (!data || data.length === 0) {
     return {
@@ -315,28 +317,28 @@ export function computeFairnessAnalysis(
   // Determine metric threshold colors based on regulatory standards
   const getSPDThreshold = (spd: number): 'green' | 'amber' | 'red' => {
     const abs = Math.abs(spd);
-    if (abs <= 0.05) return 'green';
-    if (abs <= 0.10) return 'amber';
+    if (abs <= thresholds.spd) return 'green';
+    if (abs <= thresholds.spd * 2) return 'amber';
     return 'red';
   };
 
   const getDIThreshold = (di: number): 'green' | 'amber' | 'red' => {
     // EEOC 4/5ths Rule: DI >= 0.80 passes
-    if (di >= 0.80 && di <= 1.25) return 'green';
-    if (di >= 0.70 && di < 0.80) return 'amber';
+    if (di >= thresholds.di && di <= 2 - thresholds.di) return 'green';
+    if (di >= thresholds.di - 0.10 && di < thresholds.di) return 'amber';
     return 'red';
   };
 
   const getEOThreshold = (eo: number): 'green' | 'amber' | 'red' => {
     const abs = Math.abs(eo);
-    if (abs <= 0.05) return 'green';
-    if (abs <= 0.10) return 'amber';
+    if (abs <= thresholds.eo) return 'green';
+    if (abs <= thresholds.eo * 2) return 'amber';
     return 'red';
   };
 
   const getINDThreshold = (ind: number): 'green' | 'amber' | 'red' => {
-    if (ind >= 90) return 'green';
-    if (ind >= 80) return 'amber';
+    if (ind >= thresholds.ind) return 'green';
+    if (ind >= thresholds.ind - 10) return 'amber';
     return 'red';
   };
 
@@ -388,7 +390,7 @@ export function computeFairnessAnalysis(
       plainEnglishName: 'Overall Error Rate Gap',
       value: calculatedEOO,
       history: [calculatedEOO - 0.03, calculatedEOO - 0.01, calculatedEOO + 0.02, calculatedEOO, calculatedEOO],
-      threshold: calculatedEOO > 0.15 ? 'red' : calculatedEOO > 0.08 ? 'amber' : 'green',
+      threshold: calculatedEOO > thresholds.eo * 3 ? 'red' : calculatedEOO > thresholds.eo * 1.6 ? 'amber' : 'green',
       description: 'Maximum disparity in error rates (False Positives and False Negatives) between groups.',
       plainEnglishDescription: calculatedEOO > 0.10
         ? 'Warning: The model exhibits higher prediction error rates for some demographic groups.'
@@ -401,7 +403,7 @@ export function computeFairnessAnalysis(
       plainEnglishName: 'Confidence Accuracy',
       value: calculatedCAL,
       history: [calculatedCAL - 0.01, calculatedCAL + 0.01, calculatedCAL, calculatedCAL, calculatedCAL],
-      threshold: calculatedCAL > 0.08 ? 'amber' : 'green',
+      threshold: calculatedCAL > thresholds.eo * 1.6 ? 'amber' : 'green',
       description: 'Difference between expected and actual outcome probabilities across demographic groups.',
       plainEnglishDescription: 'Pass: Model confidence scores accurately represent true risk regardless of demographic.',
       format: 'ratio'

@@ -11,7 +11,12 @@ export interface DataContextType {
   setUploadedData: (data: any[], cols: string[], mapping: RoleMapping, name?: string) => void;
   loadSampleDataset: () => void;
   clearData: () => void;
+  audits: AuditSnapshot[];
+  saveAudit: () => void;
+  deleteAudit: (id: string) => void;
 }
+
+export interface AuditSnapshot { id: string; date: string; datasetName: string; records: number; score: number; metrics: Array<{ id: string; name: string; value: number }> }
 
 export const DataContext = createContext<DataContextType | undefined>(undefined);
 

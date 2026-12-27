@@ -5,6 +5,7 @@ import { UploadView } from './pages/UploadView';
 import { ExplainabilityView } from './pages/ExplainabilityView';
 import { MitigationWorkshop } from './pages/MitigationWorkshop';
 import { MonitoringView } from './pages/MonitoringView';
+import { AuditHistoryView } from './pages/AuditHistoryView';
 import './index.css';
 
 import { DataProvider } from './contexts/DataContext';
@@ -12,8 +13,8 @@ import { SettingsProvider } from './contexts/SettingsContext';
 
 function App() {
   return (
-    <DataProvider>
-      <SettingsProvider>
+    <SettingsProvider>
+      <DataProvider>
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<AppLayout />}>
@@ -22,11 +23,12 @@ function App() {
               <Route path="explain" element={<ExplainabilityView />} />
               <Route path="mitigation" element={<MitigationWorkshop />} />
               <Route path="monitoring" element={<MonitoringView />} />
+              <Route path="history" element={<AuditHistoryView />} />
             </Route>
           </Routes>
         </BrowserRouter>
-      </SettingsProvider>
-    </DataProvider>
+      </DataProvider>
+    </SettingsProvider>
   );
 }
 
