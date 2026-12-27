@@ -408,6 +408,18 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                 />
               </div>
             </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 10, marginTop: 16 }}>
+              {reweighedResult.originalPulseGroups.map(group => {
+                const after = reweighedResult.simulatedPulseGroups.find(item => item.name === group.name);
+                const delta = (after?.score ?? group.score) - group.score;
+                return <div key={group.id} style={{ background: 'var(--color-surface-tertiary)', border: '1px solid var(--border-color)', borderRadius: 7, padding: 11 }}>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 5 }}>{group.name}</div>
+                  <strong>{group.score}</strong><span style={{ color: 'var(--color-text-secondary)', margin: '0 6px' }}>→</span><strong>{after?.score ?? group.score}</strong>
+                  <span style={{ marginLeft: 8, fontSize: 12, color: delta > 0 ? 'var(--color-accent-teal)' : 'var(--color-text-secondary)' }}>{delta > 0 ? '+' : ''}{delta} pts</span>
+                </div>;
+              })}
+            </div>
+            <p style={{ marginTop: 10, fontSize: 11, color: 'var(--color-text-secondary)' }}>Simulated fairness scores are an estimate from the selected reweighing intensity; validate them against a trained model before deployment.</p>
           </div>
 
           <div className={styles.panel}>
