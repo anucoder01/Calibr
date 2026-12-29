@@ -6,6 +6,17 @@
   background-color: var(--color-surface-primary);
 }
 
+@media (max-width: 767px) {
+  .appContainer {
+    height: 100dvh;
+    width: 100%;
+    flex-direction: column;
+  }
+  .scrollableArea {
+    padding: 16px;
+  }
+}
+
 .mainContent {
   display: flex;
   flex-direction: column;

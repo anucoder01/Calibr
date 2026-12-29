@@ -4,6 +4,17 @@
   gap: 24px;
 }
 
+@media (max-width: 900px) {
+  .topSection { grid-template-columns: 1fr; }
+  .mainMetrics { padding: 20px; }
+}
+
+@media (max-width: 560px) {
+  .mainMetrics { padding: 14px; }
+  .bottomSection { overflow-x: auto; }
+  .heatmapGrid { min-width: 720px; }
+}
+
 .topSection {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);

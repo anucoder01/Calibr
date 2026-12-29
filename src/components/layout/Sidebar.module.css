@@ -73,6 +73,27 @@
 
 @media (max-width: 767px) {
   .sidebar {
-    display: none; /* In real app, we might want a hamburger menu */
+    display: flex;
+    width: 100%;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .sidebarHeader {
+    display: none;
+  }
+  .sidebarNav {
+    padding: 8px;
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .navItem {
+    flex: 0 0 auto;
+    padding: 8px;
+  }
+  .navLabel {
+    display: inline;
+    font-size: 12px;
   }
 }

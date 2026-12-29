@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { DashboardView } from './pages/DashboardView';
 import { UploadView } from './pages/UploadView';
@@ -24,6 +24,7 @@ function App() {
               <Route path="mitigation" element={<MitigationWorkshop />} />
               <Route path="monitoring" element={<MonitoringView />} />
               <Route path="history" element={<AuditHistoryView />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
         </BrowserRouter>

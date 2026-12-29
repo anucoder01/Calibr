@@ -46,3 +46,22 @@
   font-weight: 600;
   color: var(--color-accent-teal); /* Can be dynamic */
 }
+
+@media (max-width: 767px) {
+  .topbar {
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .modelBadge { display: none; }
+  .modelName {
+    font-size: 12px;
+    max-width: 32vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .scoreLabel { display: none; }
+  .aggregateScore { gap: 4px; }
+}
