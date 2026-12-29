@@ -1,73 +1,35 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { VegaEmbed } from 'react-vega';
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid, Legend } from 'recharts';
+﻿import React, { useState, useEffect, useMemo } from 'react';
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid, Legend, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis } from 'recharts';
 import { FileDown, CheckCircle2, AlertTriangle, XCircle, ShieldCheck, Hash } from 'lucide-react';
 import jsPDF from 'jspdf';
+import Papa from 'papaparse';
 import { useData } from '../contexts/useData';
+import { useSettings } from '../contexts/useSettings';
+import { computeFairnessAnalysis } from '../utils/fairnessEngine';
 import styles from './MonitoringView.module.css';
 
-const timeSeriesData = [
-  { deployId: 'v1.0 (Baseline)', date: 'Jan 01', spd: -0.05, eoo: 0.08, di: 0.95 },
-  { deployId: 'v1.1 (Re-train)', date: 'Feb 15', spd: -0.08, eoo: 0.10, di: 0.92 },
-  { deployId: 'v1.2 (Feature Eng)', date: 'Mar 10', spd: -0.10, eoo: 0.12, di: 0.88 },
-  { deployId: 'v1.2.1 (Thresholds)', date: 'Apr 05', spd: -0.12, eoo: 0.13, di: 0.85 },
-  { deployId: 'v1.2.4 (Current Prod)', date: 'May 20', spd: -0.15, eoo: 0.12, di: 0.82 },
-];
-
-const radarSpec: any = {
-  $schema: "https://vega.github.io/schema/vega-lite/v5.json",
-  description: "Drift Radar Chart",
-  width: "container",
-  height: 300,
-  background: "transparent",
-  layer: [
-    {
-      data: {
-        values: [
-          { dimension: "Feature Drift", val: 0.2, type: "Baseline" },
-          { dimension: "Label Drift", val: 0.1, type: "Baseline" },
-          { dimension: "Group Rep Drift", val: 0.15, type: "Baseline" },
-          { dimension: "Pred Distrib", val: 0.3, type: "Baseline" },
-          { dimension: "Score Calib", val: 0.25, type: "Baseline" },
-          { dimension: "Fairness Drift", val: 0.1, type: "Baseline" },
-          { dimension: "Feature Drift", val: 0.45, type: "Current Prod" },
-          { dimension: "Label Drift", val: 0.12, type: "Current Prod" },
-          { dimension: "Group Rep Drift", val: 0.2, type: "Current Prod" },
-          { dimension: "Pred Distrib", val: 0.48, type: "Current Prod" },
-          { dimension: "Score Calib", val: 0.32, type: "Current Prod" },
-          { dimension: "Fairness Drift", val: 0.58, type: "Current Prod" }
-        ]
-      },
-      mark: { type: "line", point: true, strokeWidth: 2 },
-      encoding: {
-        theta: { field: "dimension", type: "nominal", title: null, axis: { labelColor: '#FFFFFF' } },
-        radius: { field: "val", type: "quantitative", scale: { type: "linear", zero: true, domain: [0, 1] }, axis: null },
-        color: { 
-          field: "type", 
-          type: "nominal", 
-          scale: { range: ["var(--color-surface-tertiary)", "var(--color-accent-teal)"] },
-          legend: { title: null, labelColor: '#FFFFFF' }
-        }
-      }
-    }
-  ],
-  config: {
-    view: { stroke: 'transparent' },
-    axis: { domain: false, tickColor: '#2D3748', grid: true, gridColor: '#2D3748' }
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
   }
-};
+  return JSON.stringify(value) ?? 'null';
+}
 
 export const MonitoringView: React.FC = () => {
-  const { rawData, datasetName, fairnessResult } = useData();
+  const { rawData, schema, datasetName, fairnessResult, audits } = useData();
+  const { thresholds } = useSettings();
   const [selectedClause, setSelectedClause] = useState<string | null>('c1');
   const [isExporting, setIsExporting] = useState(false);
   const [checksum, setChecksum] = useState<string>('Computing...');
+  const [baselineRows, setBaselineRows] = useState<any[]>([]);
+  const [baselineName, setBaselineName] = useState('');
 
   // Compute real SHA-256 checksum of dataset via Web Crypto
   useEffect(() => {
     async function hashDataset() {
       try {
-        const text = JSON.stringify(rawData.slice(0, 150));
+        const text = canonicalJson(rawData);
         const encoder = new TextEncoder();
         const data = encoder.encode(text);
         const hashBuffer = await crypto.subtle.digest('SHA-256', data);
@@ -75,23 +37,87 @@ export const MonitoringView: React.FC = () => {
         const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
         setChecksum(hashHex);
       } catch {
-        setChecksum('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+        setChecksum('Hash unavailable');
       }
     }
     hashDataset();
   }, [rawData]);
 
-  const diMetric = fairnessResult.metrics.find(m => m.id === 'di')?.value ?? 0.82;
-  const spdMetric = fairnessResult.metrics.find(m => m.id === 'spd')?.value ?? -0.15;
-  const indMetric = fairnessResult.metrics.find(m => m.id === 'ind')?.value ?? 88.5;
+  const diMetric = fairnessResult.metrics.find(m => m.id === 'di')?.value ?? 0;
+  const spdMetric = fairnessResult.metrics.find(m => m.id === 'spd')?.value ?? 0;
+  const indMetric = fairnessResult.metrics.find(m => m.id === 'ind')?.value ?? 0;
+  const timeSeriesData = [...audits].reverse().map(audit => ({
+    deployId: `${new Date(audit.date).toLocaleDateString()} Â· ${audit.datasetName}`,
+    di: audit.metrics.find(metric => metric.id === 'di')?.value ?? 0,
+    spd: audit.metrics.find(metric => metric.id === 'spd')?.value ?? 0,
+  }));
 
+  const driftValues = useMemo(() => {
+    if (!baselineRows.length || !rawData.length) return [];
+    const binsFor = (rows: any[], key: string, cuts: number[]) => {
+      const counts = Array(cuts.length + 1).fill(0);
+      rows.forEach(row => {
+        const value = Number(row[key]);
+        if (!Number.isFinite(value)) return;
+        const idx = cuts.findIndex(cut => value <= cut);
+        counts[idx < 0 ? cuts.length : idx]++;
+      });
+      return counts.map(count => count / Math.max(1, rows.length));
+    };
+    const psi = (a: number[], b: number[]) => a.reduce((sum, p, i) => {
+      const x = Math.max(p, 0.00001), y = Math.max(b[i] ?? 0, 0.00001);
+      return sum + (y - x) * Math.log(y / x);
+    }, 0);
+    const js = (aRows: any[], bRows: any[], key: string) => {
+      const cats = [...new Set([...aRows, ...bRows].map(row => String(row[key] ?? 'Missing')))];
+      const a = cats.map(cat => aRows.filter(row => String(row[key] ?? 'Missing') === cat).length / Math.max(1, aRows.length));
+      const b = cats.map(cat => bRows.filter(row => String(row[key] ?? 'Missing') === cat).length / Math.max(1, bRows.length));
+      return a.reduce((sum, p, i) => { const q = b[i] ?? 0, m = (p + q) / 2; return sum + (p ? p * Math.log2(p / m) / 2 : 0) + (q ? q * Math.log2(q / m) / 2 : 0); }, 0);
+    };
+    const featureCols = Object.keys(schema).filter(key => schema[key] === 'feature');
+    const numericCols = featureCols.filter(key => typeof rawData.find(row => Number.isFinite(Number(row[key])))?.[key] === 'number');
+    const categoricalCols = featureCols.filter(key => !numericCols.includes(key));
+    const numericPsi = numericCols.map(key => {
+      const nums = baselineRows.map(row => Number(row[key])).filter(Number.isFinite).sort((a, b) => a - b);
+      const cuts = Array.from({ length: 9 }, (_, i) => nums[Math.floor((i + 1) * (nums.length - 1) / 10)]).filter(Number.isFinite);
+      return psi(binsFor(baselineRows, key, cuts), binsFor(rawData, key, cuts));
+    });
+    const ks = numericCols.map(key => {
+      const a = baselineRows.map(row => Number(row[key])).filter(Number.isFinite).sort((x, y) => x - y);
+      const b = rawData.map(row => Number(row[key])).filter(Number.isFinite).sort((x, y) => x - y);
+      if (!a.length || !b.length) return 0;
+      let i = 0, j = 0, maxDistance = 0;
+      while (i < a.length || j < b.length) {
+        const point = Math.min(a[i] ?? Infinity, b[j] ?? Infinity);
+        while (i < a.length && a[i] <= point) i++;
+        while (j < b.length && b[j] <= point) j++;
+        maxDistance = Math.max(maxDistance, Math.abs(i / a.length - j / b.length));
+      }
+      return maxDistance;
+    });
+    const labelCol = Object.keys(schema).find(key => schema[key] === 'target');
+    const predCol = Object.keys(schema).find(key => schema[key] === 'prediction' || schema[key] === 'score');
+    const protectedCols = Object.keys(schema).filter(key => schema[key] === 'protected');
+    const baselineFairness = computeFairnessAnalysis(baselineRows, schema);
+    const baselineSpd = baselineFairness.metrics.find(metric => metric.id === 'spd')?.value ?? 0;
+    const currentSpd = fairnessResult.metrics.find(metric => metric.id === 'spd')?.value ?? 0;
+    const vals = [
+      { dimension: 'Feature PSI', val: Math.min(1, Math.max(0, ...numericPsi, ...categoricalCols.map(key => js(baselineRows, rawData, key))) / 2) },
+      { dimension: 'Numeric KS', val: Math.max(0, ...ks) },
+      { dimension: 'Label Drift', val: labelCol ? Math.min(1, js(baselineRows, rawData, labelCol)) : 0 },
+      { dimension: 'Group Mix', val: protectedCols.length ? Math.min(1, Math.max(...protectedCols.map(key => js(baselineRows, rawData, key)))) : 0 },
+      { dimension: 'Prediction Mix', val: predCol ? Math.min(1, js(baselineRows, rawData, predCol)) : 0 },
+      { dimension: 'Fairness Drift', val: Math.min(1, Math.abs(currentSpd - baselineSpd)) },
+    ];
+    return vals;
+  }, [baselineRows, rawData, schema, fairnessResult.metrics]);
   const complianceChecklist = useMemo(() => [
     {
       id: 'c1',
-      clause: 'EEOC Uniform Guidelines (29 C.F.R. § 1607) - 4/5ths Rule',
-      status: diMetric >= 0.80 ? 'Met' : 'Violation',
-      metric: `Disparate Impact Ratio = ${diMetric.toFixed(2)} (Legal minimum: 0.80)`,
-      details: diMetric >= 0.80
+      clause: 'EEOC Uniform Guidelines (29 C.F.R. Â§ 1607) - 4/5ths Rule',
+      status: diMetric >= thresholds.di ? 'Met' : 'Violation',
+      metric: `Disparate Impact Ratio = ${diMetric.toFixed(2)} (Configured minimum: ${thresholds.di.toFixed(2)})`,
+      details: diMetric >= thresholds.di
         ? 'Selection rates across all protected groups exceed 80% of the privileged group rate, satisfying the statutory defense for disparate impact.'
         : `Adverse impact detected. Unprivileged group approval rate is ${(diMetric * 100).toFixed(0)}% of the majority rate, failing the 80% rule and exposing the organization to legal liability under Title VII.`
     },
@@ -105,18 +131,18 @@ export const MonitoringView: React.FC = () => {
     {
       id: 'c3',
       clause: 'Equal Credit Opportunity Act (ECOA) & FCRA - Adverse Action Notices',
-      status: Math.abs(spdMetric) > 0.1 ? 'Marginal' : 'Met',
-      metric: `Statistical Parity Delta = ${spdMetric.toFixed(2)} (Threshold: ±0.05)`,
+      status: Math.abs(spdMetric) > thresholds.spd ? 'Marginal' : 'Met',
+      metric: `Statistical Parity Delta = ${spdMetric.toFixed(2)} (Configured maximum: Â±${thresholds.spd.toFixed(2)})`,
       details: 'Creditors must provide specific principal reasons for adverse credit decisions and verify that automated scoring models do not enforce proxy discrimination.'
     },
     {
       id: 'c4',
       clause: 'GDPR Article 22 - Individual Fairness & Right to Explanation',
-      status: indMetric >= 85 ? 'Met' : 'Violation',
-      metric: `Individual Consistency Score = ${indMetric.toFixed(1)}% (Threshold: ≥ 85%)`,
+      status: indMetric >= thresholds.ind ? 'Met' : 'Violation',
+      metric: `Individual Consistency Score = ${indMetric.toFixed(1)}% (Configured minimum: ${thresholds.ind}%)`,
       details: 'Ensures similar individuals receive similar predictions without arbitrary automated differentiation.'
     }
-  ], [diMetric, spdMetric, indMetric, fairnessResult.proxyCorrelations]);
+  ], [diMetric, spdMetric, indMetric, fairnessResult.proxyCorrelations, thresholds]);
 
   // Generate Formal Multi-Page Vector PDF Audit Certificate
   const generateAuditCertificate = () => {
@@ -136,7 +162,7 @@ export const MonitoringView: React.FC = () => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10);
       doc.setTextColor(148, 163, 184);
-      doc.text('Official Independent Regulatory Audit Report · EEOC, EU AI Act & ECOA Standards', 14, 28);
+      doc.text('Official Independent Regulatory Audit Report Â· EEOC, EU AI Act & ECOA Standards', 14, 28);
 
       // Metadata Block
       doc.setFontSize(10);
@@ -287,7 +313,7 @@ export const MonitoringView: React.FC = () => {
           <div className={styles.panel}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <h3 className={styles.panelTitle}>Fairness Metrics Over Time (Model Releases)</h3>
-              <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>Disparate Impact & SPD drift</span>
+              <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>Saved audit snapshots</span>
             </div>
             <div className={styles.chartWrapper}>
               <ResponsiveContainer width="100%" height={300}>
@@ -299,7 +325,7 @@ export const MonitoringView: React.FC = () => {
                     contentStyle={{ backgroundColor: 'var(--color-surface-tertiary)', borderColor: 'var(--border-color)', borderRadius: '4px' }}
                   />
                   <Legend />
-                  <ReferenceLine y={0.80} label={{ value: 'EEOC 80% Rule', fill: 'var(--color-accent-amber)', fontSize: 11, position: 'insideTopLeft' }} stroke="var(--color-accent-amber)" strokeDasharray="3 3" />
+                  <ReferenceLine y={thresholds.di} label={{ value: `Configured DI ${thresholds.di.toFixed(2)}`, fill: 'var(--color-accent-amber)', fontSize: 11, position: 'insideTopLeft' }} stroke="var(--color-accent-amber)" strokeDasharray="3 3" />
                   <Line type="monotone" dataKey="di" name="Disparate Impact (Ratio)" stroke="var(--color-accent-teal)" strokeWidth={2} />
                   <Line type="monotone" dataKey="spd" name="Statistical Parity Gap" stroke="var(--color-accent-red)" strokeWidth={2} />
                 </LineChart>
@@ -309,12 +335,13 @@ export const MonitoringView: React.FC = () => {
 
           <div className={styles.panel}>
             <h3 className={styles.panelTitle}>Data & Fairness Drift Radar (6-Dimensional)</h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
-              Compares deployment baseline against current incoming production distributions.
-            </p>
+            <p style={{ margin: '0 0 12px 0', fontSize: '13px', color: 'var(--color-text-secondary)' }}>Load a baseline CSV with the same columns as the current dataset to calculate real feature, label, group, prediction, and fairness drift.</p>
+            <label style={{ display: 'block', marginBottom: 12, fontSize: 13 }}>Baseline CSV <input type="file" accept=".csv,text/csv" onChange={event => { const file = event.target.files?.[0]; if (!file) return; Papa.parse(file, { header: true, dynamicTyping: true, skipEmptyLines: true, complete: result => { setBaselineRows(result.data as any[]); setBaselineName(file.name); } }); }} /></label>
+            {baselineName && <p style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{baselineName} Â· {baselineRows.length.toLocaleString()} rows</p>}
             <div className={styles.chartWrapper}>
-               <VegaEmbed spec={radarSpec} options={{ actions: false }} />
+               {baselineRows.length ? <ResponsiveContainer width="100%" height={300}><RadarChart data={driftValues}><PolarGrid stroke="#2D3748" /><PolarAngleAxis dataKey="dimension" stroke="#9CA3AF" tick={{ fontSize: 11 }} /><PolarRadiusAxis domain={[0, 1]} stroke="#6B7280" tick={{ fontSize: 10 }} /><Radar dataKey="val" name="Current drift" stroke="var(--color-accent-teal)" fill="var(--color-accent-teal)" fillOpacity={0.25} /></RadarChart></ResponsiveContainer> : <p style={{ color: 'var(--color-text-secondary)', padding: 20 }}>No baseline loaded. Drift dimensions appear after a baseline comparison.</p>}
             </div>
+            {driftValues.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 8 }}>{driftValues.map(item => <div key={item.dimension} style={{ padding: 10, background: 'var(--color-surface-primary)', borderRadius: 6 }}><small style={{ color: 'var(--color-text-secondary)' }}>{item.dimension}</small><div style={{ fontFamily: 'var(--font-display)' }}>{item.val.toFixed(3)}</div></div>)}</div>}
           </div>
         </div>
 
@@ -361,3 +388,4 @@ export const MonitoringView: React.FC = () => {
     </div>
   );
 };
+
