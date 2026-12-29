@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+﻿import React, { useState, useMemo } from 'react';
 import { Sliders, RefreshCw, CheckCircle2, Download, Code, Copy, Check } from 'lucide-react';
 import { FairnessPulse } from '../components/ui/FairnessPulse';
-import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
+import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, Legend } from 'recharts';
 import { useData } from '../contexts/useData';
+import { isFavorableOutcome } from '../utils/fairnessEngine';
 import { calculateSampleWeights, downloadDebiasedCsv } from '../utils/reweighingEngine';
 import styles from './MitigationWorkshop.module.css';
 
@@ -38,7 +39,7 @@ const TECHNIQUES: Technique[] = [
     name: 'Disparate Impact Remover',
     category: 0,
     description: 'Edits non-protected feature distributions to preserve within-group rank order while matching aggregate cumulative distributions across demographics.',
-    sliderLabel: 'Repair Level (λ)',
+    sliderLabel: 'Repair Level (Î»)',
     sliderUnit: '%',
     defaultVal: 60,
     min: 0,
@@ -62,7 +63,7 @@ const TECHNIQUES: Technique[] = [
     name: 'Adversarial Debiasing',
     category: 1,
     description: 'Trains an internal neural network adversary that tries to predict the protected attribute from model representations, penalizing bias in latent layers.',
-    sliderLabel: 'Adversary Penalty Weight (α)',
+    sliderLabel: 'Adversary Penalty Weight (Î±)',
     sliderUnit: '%',
     defaultVal: 65,
     min: 10,
@@ -73,7 +74,7 @@ const TECHNIQUES: Technique[] = [
     name: 'Prejudice Remover Regularizer',
     category: 1,
     description: 'Directly injects an empirical mutual information / statistical parity regularization penalty into the objective loss function.',
-    sliderLabel: 'Regularization Strength (η)',
+    sliderLabel: 'Regularization Strength (Î·)',
     sliderUnit: '%',
     defaultVal: 50,
     min: 5,
@@ -86,7 +87,7 @@ const TECHNIQUES: Technique[] = [
     name: 'Reject Option Classification (ROC)',
     category: 2,
     description: 'Identifies instances with decision uncertainty near the classification boundary and grants favorable outcomes to unprivileged demographic groups.',
-    sliderLabel: 'Critical Boundary Band (θ)',
+    sliderLabel: 'Critical Boundary Band (Î¸)',
     sliderUnit: '%',
     defaultVal: 55,
     min: 10,
@@ -105,14 +106,6 @@ const TECHNIQUES: Technique[] = [
   },
 ];
 
-const tradeoffData = [
-  { id: 1, accDrop: 0.4, fairGain: 3.2, isPareto: false, config: 'Low Regularization' },
-  { id: 2, accDrop: 1.1, fairGain: 6.8, isPareto: true, config: 'Kamiran-Calders Reweighing' },
-  { id: 3, accDrop: 2.0, fairGain: 9.4, isPareto: true, config: 'Adversarial Debiasing' },
-  { id: 4, accDrop: 3.5, fairGain: 11.2, isPareto: true, config: 'Strict Equalized Odds' },
-  { id: 5, accDrop: 1.6, fairGain: 5.1, isPareto: false, config: 'Subsampling Only' },
-];
-
 export const MitigationWorkshop: React.FC = () => {
   const { rawData, schema } = useData();
   const [activeTab, setActiveTab] = useState(0);
@@ -122,6 +115,8 @@ export const MitigationWorkshop: React.FC = () => {
   const [appliedSuccess, setAppliedSuccess] = useState(false);
   const [showCodeModal, setShowCodeModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [decisionThreshold, setDecisionThreshold] = useState(0.5);
+  const [groupThresholds, setGroupThresholds] = useState<Record<string, number>>({});
 
   // Extract protected columns & target column from schema
   const protectedCols = useMemo(() => {
@@ -134,6 +129,67 @@ export const MitigationWorkshop: React.FC = () => {
   const targetCol = useMemo(() => {
     return Object.keys(schema).find(k => schema[k] === 'target') || 'loan_approved';
   }, [schema]);
+  const scoreCol = useMemo(() => Object.keys(schema).find(k => schema[k] === 'score'), [schema]);
+  const thresholdCurve = useMemo(() => {
+    if (!scoreCol || !targetCol || rawData.length === 0) return [];
+    const groups = [...new Set(rawData.map(row => String(row[activeProtectedCol] ?? 'Unknown')))];
+    const points = Array.from({ length: 19 }, (_, i) => Number(((i + 1) * 0.05).toFixed(2)));
+    const baselineAccuracy = rawData.filter(row => (Number(row[scoreCol]) >= 0.5) === isFavorableOutcome(row[targetCol])).length / rawData.length;
+    const results = points.map(threshold => {
+      let tp = 0, fp = 0, tn = 0, fn = 0;
+      const rates = groups.map(group => {
+        const subset = rawData.filter(row => String(row[activeProtectedCol] ?? 'Unknown') === group);
+        const positives = subset.filter(row => Number(row[scoreCol]) >= threshold).length;
+        return positives / Math.max(1, subset.length);
+      });
+      rawData.forEach(row => {
+        const truth = isFavorableOutcome(row[targetCol]);
+        const predicted = Number(row[scoreCol]) >= threshold;
+        if (predicted && truth) tp++; else if (predicted) fp++; else if (truth) fn++; else tn++;
+      });
+      const accuracy = (tp + tn) / rawData.length;
+      const tprByGroup = groups.map(group => {
+        const subset = rawData.filter(row => String(row[activeProtectedCol] ?? 'Unknown') === group && isFavorableOutcome(row[targetCol]));
+        return subset.length ? subset.filter(row => Number(row[scoreCol]) >= threshold).length / subset.length : 0;
+      });
+      const tprGap = tprByGroup.length > 1 ? Math.max(...tprByGroup) - Math.min(...tprByGroup) : 0;
+      const positiveRates = rates.filter(rate => rate > 0);
+      const di = positiveRates.length > 1 ? Math.min(...positiveRates) / Math.max(...positiveRates) : 1;
+      return { threshold, accuracy, precision: tp + fp ? tp / (tp + fp) : 0, recall: tp + fn ? tp / (tp + fn) : 0, tprGap, di, accDrop: (baselineAccuracy - accuracy) * 100, fairGain: di * 100, config: `Threshold ${threshold.toFixed(2)}`, isPareto: false };
+    });
+    return results.map(item => ({ ...item, isPareto: !results.some(other => other !== item && other.accuracy >= item.accuracy && other.di >= item.di && (other.accuracy > item.accuracy || other.di > item.di)) }));
+  }, [rawData, scoreCol, targetCol, activeProtectedCol]);
+  const groupThresholdResults = useMemo(() => {
+    if (!scoreCol || !targetCol) return [];
+    return [...new Set(rawData.map(row => String(row[activeProtectedCol] ?? 'Unknown')))].map(group => {
+      const threshold = groupThresholds[group] ?? decisionThreshold;
+      const rows = rawData.filter(row => String(row[activeProtectedCol] ?? 'Unknown') === group);
+      let tp = 0, fp = 0, tn = 0, fn = 0;
+      rows.forEach(row => {
+        const truth = isFavorableOutcome(row[targetCol]);
+        const predicted = Number(row[scoreCol]) >= threshold;
+        if (truth && predicted) tp++; else if (!truth && predicted) fp++; else if (truth) fn++; else tn++;
+      });
+      return { group, threshold, n: rows.length, accuracy: (tp + tn) / Math.max(1, rows.length), precision: tp / Math.max(1, tp + fp), recall: tp / Math.max(1, tp + fn), tpr: tp / Math.max(1, tp + fn), fpr: fp / Math.max(1, fp + tn) };
+    });
+  }, [rawData, scoreCol, targetCol, activeProtectedCol, groupThresholds, decisionThreshold]);
+  const groupRocCurve = useMemo(() => {
+    if (!scoreCol || !targetCol) return { rows: [], groups: [] as string[] };
+    const groups = [...new Set(rawData.map(row => String(row[activeProtectedCol] ?? 'Unknown')))];
+    const rows = Array.from({ length: 19 }, (_, i) => {
+      const threshold = Number(((i + 1) * 0.05).toFixed(2));
+      const point: Record<string, number> = { threshold };
+      groups.forEach((group, groupIndex) => {
+        const subset = rawData.filter(row => String(row[activeProtectedCol] ?? 'Unknown') === group);
+        const positive = subset.filter(row => isFavorableOutcome(row[targetCol]));
+        const negative = subset.filter(row => !isFavorableOutcome(row[targetCol]));
+        point[`tpr${groupIndex}`] = positive.filter(row => Number(row[scoreCol]) >= threshold).length / Math.max(1, positive.length);
+        point[`fpr${groupIndex}`] = negative.filter(row => Number(row[scoreCol]) >= threshold).length / Math.max(1, negative.length);
+      });
+      return point;
+    });
+    return { rows, groups };
+  }, [rawData, scoreCol, targetCol, activeProtectedCol]);
 
   // Compute real sample weights and simulated impact via Kamiran & Calders reweighing engine
   const reweighedResult = useMemo(() => {
@@ -414,7 +470,7 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                 const delta = (after?.score ?? group.score) - group.score;
                 return <div key={group.id} style={{ background: 'var(--color-surface-tertiary)', border: '1px solid var(--border-color)', borderRadius: 7, padding: 11 }}>
                   <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 5 }}>{group.name}</div>
-                  <strong>{group.score}</strong><span style={{ color: 'var(--color-text-secondary)', margin: '0 6px' }}>→</span><strong>{after?.score ?? group.score}</strong>
+                  <strong>{group.score}</strong><span style={{ color: 'var(--color-text-secondary)', margin: '0 6px' }}>â†’</span><strong>{after?.score ?? group.score}</strong>
                   <span style={{ marginLeft: 8, fontSize: 12, color: delta > 0 ? 'var(--color-accent-teal)' : 'var(--color-text-secondary)' }}>{delta > 0 ? '+' : ''}{delta} pts</span>
                 </div>;
               })}
@@ -423,10 +479,15 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
           </div>
 
           <div className={styles.panel}>
-            <h3 className={styles.panelTitle}>Accuracy vs. Fairness Pareto Frontier</h3>
-            <p className={styles.subtitle}>Click any Pareto optimal point to auto-configure mitigation intensity.</p>
+            <h3 className={styles.panelTitle}>Score Threshold Optimizer</h3>
+            {!scoreCol && <p className={styles.subtitle}>Map a probability score (0â€“1) in Upload Data to unlock real threshold and ROC results.</p>}
+            {scoreCol && <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+              <label style={{ fontSize: 13 }}>Global threshold: {decisionThreshold.toFixed(2)} <input type="range" min="0.05" max="0.95" step="0.05" value={decisionThreshold} onChange={event => setDecisionThreshold(Number(event.target.value))} /></label>
+              <button onClick={() => { const policy = { version: 1, scoreColumn: scoreCol, threshold: decisionThreshold, groups: Object.fromEntries(groupThresholdResults.map(item => [item.group, item.threshold])) }; const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(policy, null, 2)], { type: 'application/json' })); link.download = 'thresholds.json'; link.click(); URL.revokeObjectURL(link.href); }} style={{ padding: '8px 11px', borderRadius: 6, border: '1px solid var(--border-color)' }}>Export thresholds.json</button>
+            </div>}
+            {scoreCol && <p className={styles.subtitle}>Pareto frontier from observed accuracy and disparate impact across decision thresholds.</p>}
             <div className={styles.tradeoffChart}>
-              <ResponsiveContainer width="100%" height={230}>
+              {scoreCol ? <ResponsiveContainer width="100%" height={230}>
                 <ScatterChart margin={{ top: 20, right: 30, bottom: 20, left: 10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#2D3748" />
                   <XAxis 
@@ -435,7 +496,7 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                     name="Accuracy Drop" 
                     unit="%" 
                     stroke="#6B7280"
-                    label={{ value: 'Accuracy Drop %', position: 'insideBottom', offset: -10, fill: '#6B7280' }}
+                    label={{ value: 'Accuracy change vs threshold 0.50 (%)', position: 'insideBottom', offset: -10, fill: '#6B7280' }}
                   />
                   <YAxis 
                     type="number" 
@@ -443,13 +504,7 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                     name="Fairness Gain" 
                     unit=" pts" 
                     stroke="#6B7280"
-                    label={{ value: 'Fairness Gain (pts)', angle: -90, position: 'insideLeft', fill: '#6B7280' }}
-                  />
-                  <ReferenceLine 
-                    x={2.0} 
-                    stroke="var(--color-accent-amber)" 
-                    strokeDasharray="4 4" 
-                    label={{ value: '2.0% Acc Tolerance', fill: 'var(--color-accent-amber)', fontSize: 11, position: 'top' }} 
+                    label={{ value: 'Disparate impact ratio (%)', angle: -90, position: 'insideLeft', fill: '#6B7280' }}
                   />
                   <Tooltip 
                     cursor={{ strokeDasharray: '3 3' }}
@@ -459,13 +514,13 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                       return (
                         <div style={{ backgroundColor: 'var(--color-surface-tertiary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', fontSize: '12px' }}>
                           <p style={{ fontWeight: 600, margin: '0 0 4px 0', color: data.isPareto ? 'var(--color-accent-teal)' : 'var(--color-text-primary)' }}>
-                            {data.config} {data.isPareto ? '(Pareto Optimal)' : ''}
+                            {data.config} {data.isPareto ? '(Pareto optimal)' : ''}
                           </p>
                           <p style={{ margin: 0, color: 'var(--color-text-secondary)' }}>
-                            Fairness Gain: <strong>+{data.fairGain} pts</strong>
+                            DI: <strong>{data.di.toFixed(3)}</strong> Â· TPR gap: <strong>{data.tprGap.toFixed(3)}</strong>
                           </p>
                           <p style={{ margin: 0, color: 'var(--color-text-secondary)' }}>
-                            Accuracy Drop: <strong>-{data.accDrop}%</strong>
+                            Accuracy: <strong>{(data.accuracy * 100).toFixed(1)}%</strong> Â· Precision: <strong>{data.precision.toFixed(3)}</strong> Â· Recall: <strong>{data.recall.toFixed(3)}</strong>
                           </p>
                         </div>
                       );
@@ -473,7 +528,7 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                   />
                   <Scatter 
                     name="Configurations" 
-                    data={tradeoffData} 
+                    data={thresholdCurve} 
                     shape={(props: any) => {
                       const { cx, cy, payload } = props;
                       return (
@@ -484,15 +539,17 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                           strokeWidth={2}
                           style={{ cursor: 'pointer', transition: 'r 0.15s ease' }}
                           onClick={() => {
-                            setMitigationLevel(Math.min(100, Math.round(payload.fairGain * 10)));
+                            setDecisionThreshold(payload.threshold);
                           }}
                         />
                       );
                     }}
                   />
                 </ScatterChart>
-              </ResponsiveContainer>
+              </ResponsiveContainer> : <p style={{ color: 'var(--color-text-secondary)', padding: 16 }}>Threshold curves need a mapped score field.</p>}
             </div>
+            {scoreCol && <div style={{ marginTop: 18 }}><h4 style={{ fontSize: 13, marginBottom: 8 }}>Group ROC curves</h4><ResponsiveContainer width="100%" height={260}><LineChart data={groupRocCurve.rows}><CartesianGrid strokeDasharray="3 3" stroke="#2D3748" /><XAxis dataKey="threshold" type="number" domain={[0, 1]} stroke="#6B7280" /><YAxis domain={[0, 1]} stroke="#6B7280" /><Tooltip /><Legend />{groupRocCurve.groups.map((group, index) => <React.Fragment key={group}><Line type="monotone" dataKey={`tpr${index}`} name={`${group} TPR`} stroke={`hsl(${index * 67 + 155} 55% 55%)`} dot={false} /><Line type="monotone" dataKey={`fpr${index}`} name={`${group} FPR`} stroke={`hsl(${index * 67 + 155} 45% 40%)`} strokeDasharray="4 4" dot={false} /></React.Fragment>)}</LineChart></ResponsiveContainer></div>}
+            {scoreCol && <div style={{ overflowX: 'auto', marginTop: 14 }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}><thead><tr>{['Group threshold', 'Threshold', 'N', 'Accuracy', 'Precision', 'Recall / TPR', 'FPR'].map(label => <th key={label} style={{ textAlign: 'left', padding: 7, borderBottom: '1px solid var(--border-color)' }}>{label}</th>)}</tr></thead><tbody>{groupThresholdResults.map(item => <tr key={item.group}><td style={{ padding: 7 }}>{item.group}</td><td><input aria-label={`${item.group} threshold`} type="range" min="0.05" max="0.95" step="0.05" value={item.threshold} onChange={event => setGroupThresholds(current => ({ ...current, [item.group]: Number(event.target.value) }))} /> {item.threshold.toFixed(2)}</td><td>{item.n}</td><td>{(item.accuracy * 100).toFixed(1)}%</td><td>{item.precision.toFixed(3)}</td><td>{item.recall.toFixed(3)}</td><td>{item.fpr.toFixed(3)}</td></tr>)}</tbody></table></div>}
           </div>
 
         </div>
@@ -530,7 +587,7 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
                 onClick={() => setShowCodeModal(false)}
                 style={{ background: 'none', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: '18px' }}
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -617,3 +674,4 @@ print("\\nDisparate Impact Ratio:", frame.ratio()["selection_rate"])
     </div>
   );
 };
+
