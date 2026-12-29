@@ -1,393 +1,84 @@
-import React, { useState, useMemo } from 'react';
-import { VegaEmbed } from 'react-vega';
-import { AlertTriangle, Info, Sliders, CheckCircle2, XCircle, ShieldAlert } from 'lucide-react';
+﻿import React, { useMemo, useState } from 'react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { AlertTriangle, Info, Download, Search } from 'lucide-react';
+import { useData } from '../contexts/useData';
+import { isFavorableOutcome } from '../utils/fairnessEngine';
 import styles from './ExplainabilityView.module.css';
 
-// Representative dataset for SHAP Beeswarm
-const shapData = [
-  { feature: 'Income', shap_value: 2.5, feature_value: 80000, id: 1 },
-  { feature: 'Income', shap_value: -1.2, feature_value: 45000, id: 2 },
-  { feature: 'Income', shap_value: 0.4, feature_value: 54000, id: 3 },
-  { feature: 'Age', shap_value: 0.8, feature_value: 35, id: 1 },
-  { feature: 'Age', shap_value: -0.5, feature_value: 65, id: 2 },
-  { feature: 'Age', shap_value: -0.3, feature_value: 23, id: 3 },
-  { feature: 'Credit History', shap_value: 1.5, feature_value: 5, id: 1 },
-  { feature: 'Credit History', shap_value: -2.1, feature_value: 1, id: 2 },
-  { feature: 'Credit History', shap_value: -0.4, feature_value: 2, id: 3 },
-  { feature: 'Debt Ratio', shap_value: 0.9, feature_value: 0.2, id: 1 },
-  { feature: 'Debt Ratio', shap_value: -0.9, feature_value: 0.45, id: 2 },
-  { feature: 'Debt Ratio', shap_value: 0.2, feature_value: 0.32, id: 3 },
-];
-
-const beeswarmSpec: any = {
-  $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
-  description: 'SHAP Beeswarm Plot',
-  data: { name: 'table' },
-  width: 'container',
-  height: 340,
-  background: 'transparent',
-  mark: { type: 'circle', size: 70, opacity: 0.75, stroke: 'var(--color-surface-primary)', strokeWidth: 1 },
-  encoding: {
-    y: { field: 'feature', type: 'nominal', title: null, axis: { labelColor: '#FFFFFF', grid: false } },
-    x: { field: 'shap_value', type: 'quantitative', title: 'SHAP Value (impact on model output)', axis: { labelColor: '#FFFFFF', titleColor: '#FFFFFF', gridColor: '#2D3748' } },
-    color: {
-      field: 'feature_value',
-      type: 'quantitative',
-      scale: { scheme: 'redblue', reverse: true },
-      legend: { title: 'Feature Value', titleColor: '#FFFFFF', labelColor: '#FFFFFF' }
-    },
-    tooltip: [
-      { field: 'feature', type: 'nominal', title: 'Feature' },
-      { field: 'feature_value', type: 'quantitative', title: 'Value' },
-      { field: 'shap_value', type: 'quantitative', title: 'SHAP Impact' },
-      { field: 'id', type: 'nominal', title: 'Sample Applicant' }
-    ]
-  },
-  config: {
-    view: { stroke: 'transparent' },
-    axis: { domainColor: '#2D3748', tickColor: '#2D3748' }
-  }
-};
+const sigmoid = (value: number) => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, value))));
 
 export const ExplainabilityView: React.FC = () => {
-  // Live What-If Applicant Simulator State
-  const [income, setIncome] = useState(48000);
-  const [creditScore, setCreditScore] = useState(630);
-  const [debtRatio, setDebtRatio] = useState(0.42);
-  const [age, setAge] = useState(64);
-
-  // Compute live logistic probability & decision
-  const simulation = useMemo(() => {
-    // Normalization factors
-    const normIncome = (income - 50000) / 30000;
-    const normScore = (creditScore - 650) / 100;
-    const normDebt = (0.35 - debtRatio) / 0.15;
-    
-    // Detected proxy bias penalty on Age > 60
-    const agePenalty = age > 60 ? -0.55 : age < 25 ? -0.25 : 0.2;
-
-    const logit = 0.2 + (normIncome * 1.1) + (normScore * 1.4) + (normDebt * 0.9) + agePenalty;
-    const probability = 1 / (1 + Math.exp(-logit));
-    const isApproved = probability >= 0.50;
-
-    // Feature contributions
-    const contributions = [
-      { name: 'Credit Score', impact: normScore * 0.25, current: `${creditScore}` },
-      { name: 'Income', impact: normIncome * 0.20, current: `$${income.toLocaleString()}` },
-      { name: 'Debt Ratio', impact: normDebt * 0.18, current: `${(debtRatio * 100).toFixed(0)}%` },
-      { name: 'Age Proxy', impact: agePenalty * 0.15, current: `${age} yrs`, isProtected: true },
-    ];
-
-    // Minimal counterfactuals
-    const counterfactuals = [];
-    if (!isApproved) {
-      // How much income needed?
-      const targetLogit = 0.05; // just above 0.50
-      const incomeNeeded = Math.round(50000 + ((targetLogit - (0.2 + (normScore * 1.4) + (normDebt * 0.9) + agePenalty)) / 1.1) * 30000);
-      counterfactuals.push({
-        feature: 'Annual Income',
-        current: `$${income.toLocaleString()}`,
-        required: `> $${Math.max(income + 2000, incomeNeeded).toLocaleString()}`,
-        isProtected: false,
-        note: 'Income increase would cross decision threshold'
+  const { rawData, schema, columns, datasetName } = useData();
+  const featureCols = useMemo(() => Object.keys(schema).filter(key => schema[key] === 'feature' && rawData.some(row => Number.isFinite(Number(row[key])))), [schema, rawData]);
+  const targetCol = useMemo(() => Object.keys(schema).find(key => schema[key] === 'prediction') ?? Object.keys(schema).find(key => schema[key] === 'target'), [schema]);
+  const idCol = useMemo(() => Object.keys(schema).find(key => schema[key] === 'id') ?? columns[0] ?? 'id', [schema, columns]);
+  const model = useMemo(() => {
+    if (!rawData.length || !featureCols.length || !targetCol) return null;
+    const means = featureCols.map(key => rawData.reduce((sum, row) => sum + (Number.isFinite(Number(row[key])) ? Number(row[key]) : 0), 0) / rawData.length);
+    const scales = featureCols.map((key, index) => Math.sqrt(rawData.reduce((sum, row) => sum + ((Number(row[key]) || 0) - means[index]) ** 2, 0) / Math.max(1, rawData.length)) || 1);
+    const X = rawData.map(row => featureCols.map((key, i) => ((Number(row[key]) || 0) - means[i]) / scales[i]));
+    const y = rawData.map(row => isFavorableOutcome(row[targetCol]) ? 1 : 0);
+    const weights = Array(featureCols.length).fill(0);
+    let intercept = 0;
+    for (let iteration = 0; iteration < 400; iteration++) {
+      let biasGradient = 0;
+      const gradients = Array(featureCols.length).fill(0);
+      X.forEach((vector, rowIndex) => {
+        const error = sigmoid(intercept + vector.reduce((sum, value, i) => sum + value * weights[i], 0)) - y[rowIndex];
+        biasGradient += error;
+        vector.forEach((value, i) => { gradients[i] += error * value; });
       });
-
-      // How much debt ratio reduction needed?
-      const debtTarget = Number((0.35 - ((targetLogit - (0.2 + (normIncome * 1.1) + (normScore * 1.4) + agePenalty)) / 0.9) * 0.15).toFixed(2));
-      counterfactuals.push({
-        feature: 'Debt-to-Income Ratio',
-        current: `${(debtRatio * 100).toFixed(0)}%`,
-        required: `< ${(Math.min(debtRatio - 0.05, Math.max(0.15, debtTarget)) * 100).toFixed(0)}%`,
-        isProtected: false,
-        note: 'Paying down revolving balance flips decision'
-      });
-
-      if (age > 60) {
-        counterfactuals.push({
-          feature: 'Age (Protected Attribute)',
-          current: `${age} yrs`,
-          required: '< 60 yrs (Illegal Discriminatory Pathway)',
-          isProtected: true,
-          note: 'Model penalizes applicant solely due to proxy age group'
-        });
-      }
-    } else {
-      counterfactuals.push({
-        feature: 'Profile Stability',
-        current: 'Approved',
-        required: 'Stable against adverse flips',
-        isProtected: false,
-        note: 'Income and credit history provide sufficient buffer above cutoff.'
-      });
+      intercept -= 0.12 * biasGradient / X.length;
+      weights.forEach((_, i) => { weights[i] -= 0.12 * (gradients[i] / X.length + 0.02 * weights[i]); });
     }
+    return { means, scales, weights, intercept };
+  }, [rawData, featureCols, targetCol]);
 
-    return {
-      probability,
-      isApproved,
-      contributions,
-      counterfactuals
+  const [rowSearch, setRowSearch] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [edits, setEdits] = useState<Record<string, number>>({});
+  const selectedRow = useMemo(() => rawData[selectedIndex] ?? rawData[0] ?? {}, [rawData, selectedIndex]);
+  const matchingRows = rawData.map((row, index) => ({ row, index })).filter(({ row }) => !rowSearch || String(row[idCol] ?? '').toLowerCase().includes(rowSearch.toLowerCase()) || String(row[targetCol ?? ''] ?? '').toLowerCase().includes(rowSearch.toLowerCase())).slice(0, 100);
+  const prediction = useMemo(() => {
+    if (!model) return null;
+    const contributions = featureCols.map((feature, i) => {
+      const value = (edits[feature] ?? Number(selectedRow[feature])) || 0;
+      const effect = model.weights[i] * ((value - model.means[i]) / model.scales[i]);
+      return { feature, value, effect, coefficient: model.weights[i] };
+    });
+    return { probability: sigmoid(model.intercept + contributions.reduce((sum, item) => sum + item.effect, 0)), contributions };
+  }, [model, featureCols, selectedRow, edits]);
+  const outcome = prediction && prediction.probability >= 0.5;
+  const negativeReasons = (prediction?.contributions ?? []).filter(item => item.effect < 0).sort((a, b) => a.effect - b.effect).slice(0, 3);
+
+  const exportNotice = () => {
+    const notice = {
+      dataset: datasetName,
+      applicantId: selectedRow[idCol] ?? selectedIndex,
+      surrogateOutcome: outcome ? 'positive' : 'negative',
+      estimatedProbability: prediction?.probability ?? null,
+      threshold: 0.5,
+      reasons: negativeReasons.map(item => ({ feature: item.feature, value: item.value, contribution: Number(item.effect.toFixed(4)) })),
+      note: 'This notice is generated by an in-browser logistic surrogate fitted to the loaded dataset. It is an explanatory aid and is not the source model decision.'
     };
-  }, [income, creditScore, debtRatio, age]);
-
-  const loadPreset = (preset: 'approved' | 'rejected' | 'borderline') => {
-    if (preset === 'approved') {
-      setIncome(85000);
-      setCreditScore(760);
-      setDebtRatio(0.22);
-      setAge(38);
-    } else if (preset === 'rejected') {
-      setIncome(42000);
-      setCreditScore(610);
-      setDebtRatio(0.48);
-      setAge(66);
-    } else {
-      setIncome(52000);
-      setCreditScore(660);
-      setDebtRatio(0.36);
-      setAge(24);
-    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(notice, null, 2)], { type: 'application/json' }));
+    link.download = `adverse-action-${String(notice.applicantId).replace(/[^a-z0-9_-]/gi, '_')}.json`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   };
 
-  return (
-    <div className={styles.container}>
-      {/* Top LLM Summary Card */}
-      <div className={styles.summaryCard}>
-        <div className={styles.summaryHeader}>
-          <Info size={20} className={styles.infoIcon} />
-          <h2 className={styles.summaryTitle}>Explainability & Adverse Action Engine</h2>
-        </div>
-        <p className={styles.summaryText}>
-          Under the <strong>Equal Credit Opportunity Act (ECOA)</strong> and <strong>EU AI Act Art. 13</strong>, credit and screening models must produce legally defensible Adverse Action notices. Calibr decomposes global SHAP attributions and simulates local counterfactual flips in real time.
-        </p>
+  return <div className={styles.container}>
+    <div className={styles.summaryCard}><div className={styles.summaryHeader}><Info size={20} /><h2 className={styles.summaryTitle}>Dataset-driven Explainability</h2></div><p className={styles.summaryText}>A regularized logistic surrogate is fitted from the currently loaded rows. Coefficients and what-if outputs explain this surrogate; they do not represent proprietary source-model internals.</p></div>
+    {!model ? <div className={styles.panel}><h3 className={styles.panelTitle}>Explanation needs labeled numeric data</h3><p className={styles.subtitle}>Map at least one numeric feature and one binary target or prediction column.</p></div> : <div className={styles.splitCanvas}>
+      <div className={styles.leftPane}>
+        <section className={styles.panel}><h3 className={styles.panelTitle}>Standardized surrogate coefficients</h3><p className={styles.subtitle}>Fit on {rawData.length.toLocaleString()} rows · target: {targetCol}</p><div style={{ width: '100%', height: 320 }}><ResponsiveContainer><BarChart data={prediction?.contributions.map(item => ({ feature: item.feature, coefficient: item.coefficient }))} layout="vertical" margin={{ left: 20, right: 16 }}><XAxis type="number" stroke="#6B7280" /><YAxis type="category" dataKey="feature" width={130} stroke="#6B7280" /><Tooltip /><Bar dataKey="coefficient">{prediction?.contributions.map(item => <Cell key={item.feature} fill={item.coefficient >= 0 ? 'var(--color-accent-teal)' : 'var(--color-accent-red)'} />)}</Bar></BarChart></ResponsiveContainer></div></section>
+        <section className={styles.panel}><h3 className={styles.panelTitle}>Applicant row inspector</h3><label style={{ display: 'flex', gap: 8, marginBottom: 10 }}><Search size={16} /><input value={rowSearch} onChange={event => setRowSearch(event.target.value)} placeholder={`Search ${idCol} or outcome`} style={{ flex: 1, padding: 8, background: 'var(--color-surface-tertiary)', border: '1px solid var(--border-color)', borderRadius: 5 }} /></label><select value={selectedIndex} onChange={event => { setSelectedIndex(Number(event.target.value)); setEdits({}); }} style={{ width: '100%', padding: 9, background: 'var(--color-surface-tertiary)', border: '1px solid var(--border-color)', borderRadius: 5 }}>{matchingRows.map(({ row, index }) => <option key={index} value={index}>{String(row[idCol] ?? `Row ${index + 1}`)} · {String(row[targetCol ?? ''] ?? '')}</option>)}</select><div style={{ overflowX: 'auto', marginTop: 12 }}><table style={{ width: '100%', fontSize: 12 }}><tbody>{Object.entries(selectedRow).map(([key, value]) => <tr key={key}><td style={{ padding: 5, color: 'var(--color-text-secondary)' }}>{key}</td><td>{String(value)}</td></tr>)}</tbody></table></div></section>
       </div>
-
-      <div className={styles.splitCanvas}>
-        {/* Left: Global SHAP Beeswarm & Live What-If Playground */}
-        <div className={styles.leftPane}>
-          <div className={styles.panel} id="shap-plot">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h3 className={styles.panelTitle}>Global Feature Attributions (SHAP)</h3>
-              <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>Density of impact on model log-odds</span>
-            </div>
-            <div className={styles.chartWrapper}>
-              <VegaEmbed 
-                spec={{ ...beeswarmSpec, data: { name: 'table', values: shapData } }}
-                options={{ actions: false }}
-              />
-            </div>
-          </div>
-
-          {/* Adverse Action Counterfactuals Table */}
-          <div className={styles.panel}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h3 className={styles.panelTitle}>Adverse Action & Counterfactual Flips</h3>
-              <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-                {simulation.isApproved ? 'Candidate Approved' : 'Minimal changes required to flip rejection'}
-              </span>
-            </div>
-            <div className={styles.tableWrapper}>
-              <table className={styles.cfTable}>
-                <thead>
-                  <tr>
-                    <th>Feature</th>
-                    <th>Current Value</th>
-                    <th>Required Value</th>
-                    <th>Regulatory Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {simulation.counterfactuals.map((cf, idx) => (
-                    <tr key={idx} className={cf.isProtected ? styles.protectedRow : ''}>
-                      <td style={{ fontWeight: 600 }}>{cf.feature}</td>
-                      <td>{cf.current}</td>
-                      <td className={styles.requiredCell}>{cf.required}</td>
-                      <td>
-                        {cf.isProtected ? (
-                          <div className={styles.warningBadge}>
-                            <AlertTriangle size={14} />
-                            <span>Discriminatory Proxy Pathway</span>
-                          </div>
-                        ) : (
-                          <span style={{ color: 'var(--color-text-secondary)', fontSize: '13px' }}>{cf.note}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Interactive What-If Simulator & Local Explanation */}
-        <div className={styles.rightPane}>
-          <div className={styles.panel}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Sliders size={18} color="var(--color-accent-teal)" />
-                <h3 className={styles.panelTitle}>Interactive "What-If" Sandbox</h3>
-              </div>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  onClick={() => loadPreset('approved')}
-                  style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px', backgroundColor: 'rgba(44,158,110,0.15)', color: 'var(--color-accent-teal)', border: '1px solid var(--color-accent-teal)', cursor: 'pointer' }}
-                >
-                  Preset: Approved
-                </button>
-                <button
-                  onClick={() => loadPreset('rejected')}
-                  style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px', backgroundColor: 'rgba(229,62,62,0.15)', color: 'var(--color-accent-red)', border: '1px solid var(--color-accent-red)', cursor: 'pointer' }}
-                >
-                  Preset: Rejected
-                </button>
-                <button
-                  onClick={() => loadPreset('borderline')}
-                  style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px', backgroundColor: 'rgba(246,173,85,0.15)', color: 'var(--color-accent-amber)', border: '1px solid var(--color-accent-amber)', cursor: 'pointer' }}
-                >
-                  Borderline
-                </button>
-              </div>
-            </div>
-
-            {/* Live Model Outcome Display */}
-            <div style={{
-              padding: '16px',
-              borderRadius: '8px',
-              backgroundColor: simulation.isApproved ? 'rgba(44, 158, 110, 0.12)' : 'rgba(229, 62, 62, 0.12)',
-              border: `1px solid ${simulation.isApproved ? 'var(--color-accent-teal)' : 'var(--color-accent-red)'}`,
-              marginBottom: '20px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {simulation.isApproved ? (
-                    <CheckCircle2 color="var(--color-accent-teal)" size={22} />
-                  ) : (
-                    <XCircle color="var(--color-accent-red)" size={22} />
-                  )}
-                  <span style={{ fontSize: '16px', fontWeight: 700, color: simulation.isApproved ? 'var(--color-accent-teal)' : 'var(--color-accent-red)' }}>
-                    Decision: {simulation.isApproved ? 'APPROVED' : 'REJECTED'}
-                  </span>
-                </div>
-                <span style={{ fontSize: '14px', fontWeight: 600 }}>
-                  Confidence: {(simulation.probability * 100).toFixed(1)}%
-                </span>
-              </div>
-              
-              {/* Progress Bar */}
-              <div style={{ width: '100%', height: '6px', backgroundColor: 'var(--color-surface-tertiary)', borderRadius: '3px', marginTop: '10px', overflow: 'hidden' }}>
-                <div 
-                  style={{
-                    width: `${simulation.probability * 100}%`,
-                    height: '100%',
-                    backgroundColor: simulation.isApproved ? 'var(--color-accent-teal)' : 'var(--color-accent-red)',
-                    transition: 'width 0.2s ease'
-                  }} 
-                />
-              </div>
-            </div>
-
-            {/* Live Interactive Sliders */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '20px' }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                  <span>Annual Income:</span>
-                  <span style={{ fontWeight: 600, color: 'var(--color-accent-teal)' }}>${income.toLocaleString()}</span>
-                </div>
-                <input
-                  type="range"
-                  min="25000"
-                  max="120000"
-                  step="1000"
-                  value={income}
-                  onChange={(e) => setIncome(Number(e.target.value))}
-                  style={{ width: '100%', cursor: 'pointer' }}
-                />
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                  <span>Credit Score:</span>
-                  <span style={{ fontWeight: 600, color: 'var(--color-accent-teal)' }}>{creditScore} pts</span>
-                </div>
-                <input
-                  type="range"
-                  min="520"
-                  max="820"
-                  step="5"
-                  value={creditScore}
-                  onChange={(e) => setCreditScore(Number(e.target.value))}
-                  style={{ width: '100%', cursor: 'pointer' }}
-                />
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                  <span>Debt-to-Income Ratio:</span>
-                  <span style={{ fontWeight: 600, color: 'var(--color-accent-teal)' }}>{(debtRatio * 100).toFixed(0)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.10"
-                  max="0.65"
-                  step="0.01"
-                  value={debtRatio}
-                  onChange={(e) => setDebtRatio(Number(e.target.value))}
-                  style={{ width: '100%', cursor: 'pointer' }}
-                />
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    Applicant Age:
-                    {age > 60 && <ShieldAlert size={14} color="var(--color-accent-red)" />}
-                  </span>
-                  <span style={{ fontWeight: 600, color: age > 60 ? 'var(--color-accent-red)' : 'var(--color-accent-teal)' }}>
-                    {age} years {age > 60 ? '(Proxy Risk)' : ''}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="18"
-                  max="78"
-                  step="1"
-                  value={age}
-                  onChange={(e) => setAge(Number(e.target.value))}
-                  style={{ width: '100%', cursor: 'pointer' }}
-                />
-              </div>
-            </div>
-
-            {/* Local Feature Impact Breakdown */}
-            <h4 style={{ fontSize: '13px', fontWeight: 600, marginBottom: '10px' }}>
-              Local Decision Decomposition (LIME/SHAP Approximation)
-            </h4>
-            <div className={styles.limeBarChart}>
-              {simulation.contributions.map((bar, i) => (
-                <div key={i} className={styles.limeBarRow}>
-                  <span className={styles.limeBarLabel}>
-                    {bar.name} ({bar.current})
-                  </span>
-                  <div className={styles.limeBarTrack}>
-                    <div 
-                      className={styles.limeBarFill} 
-                      style={{ 
-                        width: `${Math.min(100, Math.abs(bar.impact) * 320)}%`,
-                        backgroundColor: bar.impact >= 0 ? 'var(--color-accent-teal)' : 'var(--color-accent-red)',
-                        marginLeft: bar.impact < 0 ? 'auto' : 0,
-                        marginRight: bar.impact > 0 ? 'auto' : 0,
-                      }}
-                    />
-                  </div>
-                  <span className={styles.limeBarValue} style={{ color: bar.impact >= 0 ? 'var(--color-accent-teal)' : 'var(--color-accent-red)' }}>
-                    {bar.impact > 0 ? `+${bar.impact.toFixed(2)}` : bar.impact.toFixed(2)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+      <div className={styles.rightPane}><section className={styles.panel}><h3 className={styles.panelTitle}>What-if surrogate score</h3><div style={{ padding: 14, marginBottom: 14, borderRadius: 8, background: outcome ? 'rgba(44,158,110,.14)' : 'rgba(229,62,62,.14)' }}><strong>{outcome ? 'Positive' : 'Negative'} surrogate outcome</strong><div>Estimated score: {((prediction?.probability ?? 0) * 100).toFixed(1)}%</div><small>This is not a source-model prediction.</small></div><div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>{prediction?.contributions.map(item => { const current = (edits[item.feature] ?? Number(selectedRow[item.feature])) || 0; const values = rawData.map(row => Number(row[item.feature])).filter(Number.isFinite); const min = Math.min(...values), max = Math.max(...values); return <label key={item.feature} style={{ fontSize: 12 }}>{item.feature}: {current}<input type="range" min={min} max={max || min + 1} step={(max - min) / 100 || 0.01} value={current} onChange={event => setEdits(previous => ({ ...previous, [item.feature]: Number(event.target.value) }))} style={{ width: '100%' }} /></label>; })}</div><h4 style={{ margin: '18px 0 8px' }}>Largest negative surrogate contributions</h4>{negativeReasons.length ? negativeReasons.map(item => <p key={item.feature} style={{ fontSize: 13, marginBottom: 5 }}><AlertTriangle size={13} color="var(--color-accent-amber)" /> {item.feature}: {item.effect.toFixed(3)}</p>) : <p className={styles.subtitle}>No negative feature contributions for this row.</p>}<button onClick={exportNotice} style={{ marginTop: 14, padding: '9px 12px', borderRadius: 6, background: 'var(--color-accent-teal)', color: '#fff', display: 'inline-flex', gap: 7 }}><Download size={15} />Export reason-code notice</button></section></div>
+    </div>}
+  </div>;
 };
+
+
+
