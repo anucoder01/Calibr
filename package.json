@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "server": "node server/index.mjs",
+    "calibr-check": "node --experimental-strip-types server/check.mjs",
+    "dev:full": "node server/dev.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"
@@ -35,3 +38,4 @@
     "vite": "^8.1.1"
   }
 }
+

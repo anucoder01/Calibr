@@ -23,10 +23,14 @@ export const UploadView: React.FC = () => {
   const [datasetTitle, setDatasetTitle] = useState<string>('Uploaded Dataset');
 
   // REST API Endpoint Ingestion State
-  const [apiUrl, setApiUrl] = useState('https://models.internal.fintech/v1/credit-approval/predict');
-  const [apiName, setApiName] = useState('Production Risk Scorer v2.4');
-  const [apiKey, setApiKey] = useState('sk_live_9482018471928472910');
+  const [apiUrl, setApiUrl] = useState('');
+  const [apiName, setApiName] = useState('');
+  const [apiKey, setApiKey] = useState('');
   const [isTestingApi, setIsTestingApi] = useState(false);
+  const [apiRows, setApiRows] = useState<any[]>([]);
+  const [apiFields, setApiFields] = useState<string[]>([]);
+  const [apiFileName, setApiFileName] = useState('');
+  const [uploadError, setUploadError] = useState('');
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -44,6 +48,11 @@ export const UploadView: React.FC = () => {
   };
 
   const processFile = (file: File) => {
+    setUploadError('');
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      setUploadError('Choose a CSV file to continue.');
+      return;
+    }
     setDatasetTitle(file.name);
     setUploadState('uploading');
     
@@ -52,6 +61,11 @@ export const UploadView: React.FC = () => {
       dynamicTyping: true,
       skipEmptyLines: true,
       complete: (results) => {
+        if (results.errors.length > 0) {
+          setUploadState('idle');
+          setUploadError(`Could not read CSV: ${results.errors[0].message}`);
+          return;
+        }
         if (results.data.length > 0) {
           const fields = Object.keys(results.data[0] as object);
           setDetectedFields(fields);
@@ -63,7 +77,11 @@ export const UploadView: React.FC = () => {
             const lower = field.toLowerCase();
             if (lower.includes('id') || lower === 'index') {
               defaultMapping[field] = 'id';
-            } else if (lower.includes('status') || lower.includes('label') || lower.includes('target') || lower.includes('approved') || lower.includes('default')) {
+            } else if (lower.includes('probability') || lower.includes('confidence') || lower.includes('score') || lower.includes('proba')) {
+              defaultMapping[field] = 'score';
+            } else if (lower.includes('prediction') || lower.includes('predicted') || lower === 'y_pred') {
+              defaultMapping[field] = 'prediction';
+            } else if (lower.includes('status') || lower.includes('label') || lower.includes('target') || lower.includes('approved') || lower.includes('default') || lower === 'outcome' || lower === 'ground_truth') {
               defaultMapping[field] = 'target';
             } else if (lower.includes('gender') || lower.includes('race') || lower.includes('age') || lower.includes('sex') || lower.includes('ethnicity')) {
               defaultMapping[field] = 'protected';
@@ -72,6 +90,10 @@ export const UploadView: React.FC = () => {
             }
           });
           setLocalSchema(defaultMapping);
+        } else {
+          setUploadState('idle');
+          setUploadError('This CSV has no data rows. Add at least one row and try again.');
+          return;
         }
         
         setTimeout(() => setUploadState('scanning'), 600);
@@ -93,17 +115,53 @@ export const UploadView: React.FC = () => {
     setUploadState('scanning');
   };
 
-  const handleConnectApi = () => {
+  const handleConnectApi = async () => {
+    setUploadError('');
+    if (!apiUrl.trim()) {
+      setUploadError('Enter a model endpoint URL.');
+      return;
+    }
+    if (apiRows.length === 0) {
+      setUploadError('Choose a CSV with the input rows to send to the model.');
+      return;
+    }
+    try {
+      new URL(apiUrl);
+    } catch {
+      setUploadError('Enter a valid absolute endpoint URL.');
+      return;
+    }
     setIsTestingApi(true);
-    setTimeout(() => {
-      setIsTestingApi(false);
-      const sample = createSampleDataset();
-      setDatasetTitle(apiName || 'Live REST Model Predictions');
-      setDetectedFields(sample.columns);
-      setParsedData(sample.data);
-      setLocalSchema(sample.mapping);
+    try {
+      const health = await fetch('/api/health');
+      if (!health.ok) throw new Error('Adapter health check failed. Start the app with npm run dev:full.');
+      const response = await fetch('/api/infer', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: apiUrl, name: apiName || 'Calibr model', apiKey, rows: apiRows }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Inference request failed.');
+      const predictionColumn = 'model_prediction';
+      const predictionRows = apiRows.map((row, index) => ({ ...row, [predictionColumn]: result.predictions[index] }));
+      const predictionMapping: RoleMapping = {};
+      apiFields.forEach(field => {
+        const lower = field.toLowerCase();
+        predictionMapping[field] = lower.includes('gender') || lower.includes('race') || lower.includes('age') || lower.includes('sex') || lower.includes('ethnicity')
+          ? 'protected'
+          : lower === 'id' || lower.endsWith('_id') || lower === 'index' ? 'id' : 'feature';
+      });
+      predictionMapping[predictionColumn] = 'prediction';
+      setDatasetTitle(`${apiName.trim() || 'Model endpoint'} · ${apiFileName}`);
+      setDetectedFields([...apiFields, predictionColumn]);
+      setParsedData(predictionRows);
+      setLocalSchema(predictionMapping);
       setUploadState('scanning');
-    }, 1400);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Could not connect to the model endpoint.');
+    } finally {
+      setIsTestingApi(false);
+    }
   };
 
   const handleRoleChange = (field: string, role: string) => {
@@ -192,6 +250,7 @@ export const UploadView: React.FC = () => {
 
       {uploadState === 'idle' && ingestMode === 'csv' && (
         <>
+          {uploadError && <p role="alert" style={{ color: 'var(--color-accent-red)', marginBottom: 12 }}>{uploadError}</p>}
           <div 
             className={styles.dropzone}
             onDragOver={(e) => e.preventDefault()}
@@ -255,8 +314,33 @@ export const UploadView: React.FC = () => {
           </div>
 
           <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '20px', lineHeight: 1.5 }}>
-            Calibr will stream input batches to your model endpoint, parse real-time prediction probabilities, and compute continuous fairness evaluations without exposing raw model weights.
+            The local adapter sends one JSON request containing the sample input rows to your endpoint. It accepts a raw prediction array, or a response with a <code>predictions</code>, <code>results</code>, or <code>data</code> array. Start the app with <code>npm run dev:full</code>.
           </p>
+
+          <label style={{ display: 'block', marginBottom: 16, fontSize: 13 }}>
+            Input rows CSV
+            <input type="file" accept=".csv,text/csv" onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              Papa.parse<Record<string, unknown>>(file, {
+                header: true,
+                dynamicTyping: true,
+                skipEmptyLines: true,
+                complete: (result) => {
+                  if (result.errors.length || result.data.length === 0) {
+                    setUploadError(result.errors[0]?.message || 'CSV has no data rows.');
+                    setApiRows([]);
+                    return;
+                  }
+                  setUploadError('');
+                  setApiRows(result.data);
+                  setApiFields(Object.keys(result.data[0]));
+                  setApiFileName(file.name);
+                },
+              });
+            }} style={{ display: 'block', marginTop: 7 }} />
+            {apiRows.length > 0 && <span style={{ color: 'var(--color-text-secondary)', display: 'block', marginTop: 5 }}>{apiFileName} · {apiRows.length.toLocaleString()} rows · {apiFields.length} fields</span>}
+          </label>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div>
@@ -306,21 +390,7 @@ export const UploadView: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '13px', marginBottom: '6px', fontWeight: 500 }}>
                   API Key / Bearer Token:
                 </label>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--color-surface-tertiary)',
-                    border: '1px solid var(--border-color)',
-                    color: 'var(--color-text-primary)',
-                    fontSize: '13px',
-                    fontFamily: 'monospace'
-                  }}
-                />
+                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="new-password" placeholder="Optional bearer token" style={{ width: '100%', padding: '10px', borderRadius: '6px', backgroundColor: 'var(--color-surface-tertiary)', border: '1px solid var(--border-color)', color: 'var(--color-text-primary)', fontSize: '13px', fontFamily: 'monospace' }} />
               </div>
             </div>
 
@@ -328,7 +398,7 @@ export const UploadView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleConnectApi}
-                disabled={isTestingApi}
+                disabled={isTestingApi || apiRows.length === 0}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -344,10 +414,11 @@ export const UploadView: React.FC = () => {
                 }}
               >
                 <Play size={15} />
-                {isTestingApi ? 'Connecting & Streaming Predictions (48ms)...' : 'Connect Endpoint & Audit Predictions'}
+                {isTestingApi ? 'Sending rows for prediction…' : 'Connect Endpoint & Audit Predictions'}
               </button>
             </div>
           </div>
+          {uploadError && <p role="alert" style={{ color: 'var(--color-accent-amber)', fontSize: 13, marginTop: 14 }}>{uploadError}</p>}
         </div>
       )}
 
@@ -423,7 +494,9 @@ export const UploadView: React.FC = () => {
                       onChange={(e) => handleRoleChange(field, e.target.value)}
                     >
                       <option value="feature">Feature</option>
-                      <option value="target">Target Label</option>
+                      <option value="target">Ground Truth Label</option>
+                      <option value="prediction">Model Prediction</option>
+                      <option value="score">Model Score (0–1)</option>
                       <option value="protected">Protected Attribute</option>
                       <option value="id">Identifier (Exclude)</option>
                       <option value="exclude">Exclude</option>
