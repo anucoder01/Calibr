@@ -1,4 +1,4 @@
-export type RoleMapping = Record<string, 'feature' | 'target' | 'protected' | 'id' | 'exclude'>;
+export type RoleMapping = Record<string, 'feature' | 'target' | 'prediction' | 'score' | 'protected' | 'id' | 'exclude'>;
 
 export interface SampleDatasetPayload {
   data: any[];

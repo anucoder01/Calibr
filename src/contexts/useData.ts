@@ -14,6 +14,8 @@ export interface DataContextType {
   audits: AuditSnapshot[];
   saveAudit: () => void;
   deleteAudit: (id: string) => void;
+  importAudits: (items: AuditSnapshot[]) => void;
+  updateReferenceGroup: (value: string) => void;
 }
 
 export interface AuditSnapshot { id: string; date: string; datasetName: string; records: number; score: number; metrics: Array<{ id: string; name: string; value: number }> }

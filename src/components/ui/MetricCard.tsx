@@ -14,6 +14,7 @@ export interface MetricData {
   format?: 'percent' | 'number' | 'ratio';
   plainEnglishName?: string;
   plainEnglishDescription?: string;
+  available?: boolean;
 }
 
 interface MetricCardProps {
@@ -77,9 +78,9 @@ export const MetricCard: React.FC<MetricCardProps> = ({ metric }) => {
         <div className={styles.valueContainer}>
           <div 
             className={styles.thresholdDot} 
-            style={{ backgroundColor: getThresholdColor(metric.threshold) }}
+            style={{ backgroundColor: getThresholdColor(metric.available === false ? 'amber' : metric.threshold) }}
           />
-          <span className={styles.value}>{formatValue(animatedValue)}</span>
+          <span className={styles.value}>{metric.available === false ? 'N/A' : formatValue(animatedValue)}</span>
         </div>
         
         <div className={styles.sparklineContainer}>

@@ -1,4 +1,4 @@
-import type { RoleMapping } from './sampleData';
+﻿import type { RoleMapping } from './sampleData';
 import type { PulseGroup } from '../components/ui/FairnessPulse';
 import type { MetricData } from '../components/ui/MetricCard';
 
@@ -10,6 +10,16 @@ export interface DemographicCohortStats {
   positiveCount: number;
   selectionRate: number; // P(Y=1 | A=a)
   fairnessScore: number; // 0 - 100 relative to privileged cohort
+  tpr?: number | null;
+  fpr?: number | null;
+  fnr?: number | null;
+  precision?: number | null;
+  confusion?: { tp: number; fp: number; tn: number; fn: number } | null;
+  selectionRateInterval?: [number, number];
+  insufficientPower?: boolean;
+  disparityPValue?: number | null;
+  brierScore?: number | null;
+  calibrationCurve?: Array<{ predicted: number; observed: number; count: number }>;
 }
 
 export interface IntersectionalCohortStats {
@@ -47,6 +57,11 @@ export interface FairnessAnalysisResult {
     correlation: number; // 0 - 1
     riskLevel: 'High' | 'Medium' | 'Low';
   }>;
+  groundTruthColumn: string | null;
+  predictionColumn: string | null;
+  scoreColumn: string | null;
+  hasPredictionMetrics: boolean;
+  referenceGroup: string | null;
 }
 export interface FairnessThresholds { spd: number; di: number; eo: number; ind: number }
 
@@ -73,13 +88,42 @@ function euclideanDistance(a: number[], b: number[]): number {
   return Math.sqrt(sum);
 }
 
+function wilsonInterval(successes: number, total: number): [number, number] {
+  if (!total) return [0, 0];
+  const z = 1.96;
+  const p = successes / total;
+  const den = 1 + z * z / total;
+  const center = (p + z * z / (2 * total)) / den;
+  const margin = z * Math.sqrt((p * (1 - p) + z * z / (4 * total)) / total) / den;
+  return [Math.max(0, center - margin), Math.min(1, center + margin)];
+}
+
+function twoProportionPValue(a: number, nA: number, b: number, nB: number): number | null {
+  if (!nA || !nB) return null;
+  const p = (a + b) / (nA + nB);
+  const se = Math.sqrt(p * (1 - p) * (1 / nA + 1 / nB));
+  if (!se) return 1;
+  const z = Math.abs(a / nA - b / nB) / se;
+  // Abramowitz-Stegun normal tail approximation.
+  const x = z / Math.sqrt(2);
+  const t = 1 / (1 + 0.3275911 * x);
+  const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return Math.max(0, Math.min(1, 1 - erf));
+}
+
+function numericScore(value: unknown): number | null {
+  const score = Number(value);
+  return Number.isFinite(score) && score >= 0 && score <= 1 ? score : null;
+}
+
 /**
  * Real-time In-Browser Mathematical Fairness Engine.
  */
 export function computeFairnessAnalysis(
   data: any[],
   schema: RoleMapping,
-  thresholds: FairnessThresholds = { spd: 0.05, di: 0.8, eo: 0.05, ind: 90 }
+  thresholds: FairnessThresholds = { spd: 0.05, di: 0.8, eo: 0.05, ind: 90 },
+  referenceGroupId?: string
 ): FairnessAnalysisResult {
   if (!data || data.length === 0) {
     return {
@@ -100,11 +144,19 @@ export function computeFairnessAnalysis(
         'Model Amplification': 10,
       }],
       proxyCorrelations: []
+      ,groundTruthColumn: null,
+      predictionColumn: null,
+      scoreColumn: null,
+      hasPredictionMetrics: false,
+      referenceGroup: null
     };
   }
 
   // 1. Resolve Target Column
   let targetCol: string | null = Object.keys(schema).find(k => schema[k] === 'target') ?? null;
+  const predictionCol = Object.keys(schema).find(k => schema[k] === 'prediction') ?? null;
+  const scoreCol = Object.keys(schema).find(k => schema[k] === 'score') ?? null;
+  const hasPredictionMetrics = Boolean(targetCol && (predictionCol || scoreCol));
   if (!targetCol) {
     // Fallback detection
     const cols = Object.keys(data[0] || {});
@@ -130,9 +182,10 @@ export function computeFairnessAnalysis(
 
   // Compute Overall Selection Rate
   let overallPositive = 0;
-  if (targetCol) {
+  if (targetCol || predictionCol || scoreCol) {
     for (let i = 0; i < data.length; i++) {
-      if (isFavorableOutcome(data[i][targetCol])) {
+      const selected = predictionCol ? isFavorableOutcome(data[i][predictionCol]) : scoreCol ? (numericScore(data[i][scoreCol]) ?? 0) >= 0.5 : (targetCol ? isFavorableOutcome(data[i][targetCol]) : false);
+      if (selected) {
         overallPositive++;
       }
     }
@@ -157,13 +210,43 @@ export function computeFairnessAnalysis(
           if (isFavorableOutcome(r[targetCol])) posCount++;
         });
       }
-      const selectionRate = totalCount > 0 ? posCount / totalCount : 0;
-      return { val, totalCount, posCount, selectionRate };
+      const predicted = groupRows.map(row => {
+        if (predictionCol) return isFavorableOutcome(row[predictionCol]);
+        if (scoreCol) return (numericScore(row[scoreCol]) ?? 0) >= 0.5;
+        return targetCol ? isFavorableOutcome(row[targetCol]) : false;
+      });
+      const selectionCount = predicted.filter(Boolean).length;
+      const selectionRate = totalCount > 0 ? selectionCount / totalCount : 0;
+      let confusion: { tp: number; fp: number; tn: number; fn: number } | null = null;
+      let tpr: number | null = null, fpr: number | null = null, fnr: number | null = null, precision: number | null = null;
+      if (hasPredictionMetrics && targetCol) {
+        let tp = 0, fp = 0, tn = 0, fn = 0;
+        groupRows.forEach((row, i) => {
+          const truth = isFavorableOutcome(row[targetCol!]);
+          if (predicted[i] && truth) tp++;
+          else if (predicted[i]) fp++;
+          else if (truth) fn++;
+          else tn++;
+        });
+        confusion = { tp, fp, tn, fn };
+        tpr = tp + fn > 0 ? tp / (tp + fn) : null;
+        fpr = fp + tn > 0 ? fp / (fp + tn) : null;
+        fnr = tp + fn > 0 ? fn / (tp + fn) : null;
+        precision = tp + fp > 0 ? tp / (tp + fp) : null;
+      }
+      const scored = scoreCol ? groupRows.map(row => ({ score: numericScore(row[scoreCol]), truth: targetCol ? (isFavorableOutcome(row[targetCol]) ? 1 : 0) : 0 })).filter(x => x.score !== null) : [];
+      const brierScore = scored.length && targetCol ? scored.reduce((sum, x) => sum + (x.score! - x.truth) ** 2, 0) / scored.length : null;
+      const calibrationCurve = Array.from({ length: 10 }, (_, bin) => {
+        const values = scored.filter(x => Math.min(9, Math.floor(x.score! * 10)) === bin);
+        return values.length ? { predicted: values.reduce((sum, x) => sum + x.score!, 0) / values.length, observed: values.reduce((sum, x) => sum + x.truth, 0) / values.length, count: values.length } : null;
+      }).filter((x): x is { predicted: number; observed: number; count: number } => x !== null);
+      return { val, totalCount, posCount: selectionCount, truthPositiveCount: posCount, selectionRate, confusion, tpr, fpr, fnr, precision, brierScore, calibrationCurve };
     });
 
     // Find the highest selection rate as benchmark privileged baseline
     const maxSelectionRate = Math.max(...groupStats.map(g => g.selectionRate), 0.001);
 
+    const reference = groupStats.find(g => `${attr}:${g.val}` === referenceGroupId) ?? groupStats.reduce((best, g) => g.selectionRate > best.selectionRate ? g : best, groupStats[0]);
     groupStats.forEach(g => {
       // Fairness score: ratio of this group's selection rate to the highest group's rate (0 to 100)
       const ratio = g.selectionRate / maxSelectionRate;
@@ -180,6 +263,16 @@ export function computeFairnessAnalysis(
         positiveCount: g.posCount,
         selectionRate: g.selectionRate,
         fairnessScore: fairnessScore
+        ,tpr: g.tpr,
+        fpr: g.fpr,
+        fnr: g.fnr,
+        precision: g.precision,
+        confusion: g.confusion,
+        selectionRateInterval: wilsonInterval(g.posCount, g.totalCount),
+        insufficientPower: g.totalCount < 30 || Boolean(targetCol && (g.truthPositiveCount < 10 || g.totalCount - g.truthPositiveCount < 10)),
+        disparityPValue: g.val === reference?.val ? 1 : twoProportionPValue(g.posCount, g.totalCount, reference.posCount, reference.totalCount),
+        brierScore: g.brierScore,
+        calibrationCurve: g.calibrationCurve
       });
 
       pulseGroups.push({
@@ -200,19 +293,17 @@ export function computeFairnessAnalysis(
   if (protectedCols.length >= 2) {
     const colA = protectedCols[0];
     const colB = protectedCols[1];
-    const valsA = Array.from(new Set(data.map(d => String(d[colA])))).slice(0, 3);
-    const valsB = Array.from(new Set(data.map(d => String(d[colB])))).slice(0, 3);
+    const valsA = Array.from(new Set(data.map(d => String(d[colA] ?? 'Unknown')))).filter(value => value !== 'Unknown');
+    const valsB = Array.from(new Set(data.map(d => String(d[colB] ?? 'Unknown')))).filter(value => value !== 'Unknown');
 
     valsA.forEach(va => {
       valsB.forEach(vb => {
         const matching = data.filter(d => String(d[colA]) === va && String(d[colB]) === vb);
         if (matching.length > 0) {
           let pos = 0;
-          if (targetCol) {
-            matching.forEach(r => {
-              if (isFavorableOutcome(r[targetCol])) pos++;
-            });
-          }
+          matching.forEach(r => {
+            if (predictionCol ? isFavorableOutcome(r[predictionCol]) : scoreCol ? (numericScore(r[scoreCol]) ?? 0) >= 0.5 : targetCol && isFavorableOutcome(r[targetCol])) pos++;
+          });
           const selRate = pos / matching.length;
           const score = Math.round(Math.min(100, Math.max(15, (selRate / Math.max(overallSelectionRate, 0.01)) * 85)));
           intersectionalCohorts.push({
@@ -238,11 +329,12 @@ export function computeFairnessAnalysis(
   let calculatedCAL = 0;
   let calculatedIND = 90.0;
 
-  if (cohorts.length >= 2 && targetCol) {
-    // Sort cohorts by selection rate
-    const sortedCohorts = [...cohorts].sort((a, b) => b.selectionRate - a.selectionRate);
-    const privilegedCohort = sortedCohorts[0];
-    const unprivilegedCohort = sortedCohorts[sortedCohorts.length - 1];
+  if (cohorts.length >= 2 && (targetCol || predictionCol || scoreCol)) {
+    const primaryAttribute = protectedCols[0];
+    const primaryCohorts = cohorts.filter(cohort => cohort.attribute === primaryAttribute);
+    const sortedCohorts = [...primaryCohorts].sort((a, b) => b.selectionRate - a.selectionRate);
+    const privilegedCohort = primaryCohorts.find(cohort => `${cohort.attribute}:${cohort.value}` === referenceGroupId) ?? sortedCohorts[0];
+    const unprivilegedCohort = [...primaryCohorts].filter(cohort => cohort.id !== privilegedCohort?.id).sort((a, b) => a.selectionRate - b.selectionRate)[0] ?? sortedCohorts.at(-1);
 
     // Statistical Parity Difference (SPD) = SR(unprivileged) - SR(privileged)
     calculatedSPD = Number((unprivilegedCohort.selectionRate - privilegedCohort.selectionRate).toFixed(3));
@@ -252,14 +344,15 @@ export function computeFairnessAnalysis(
       ? Number((unprivilegedCohort.selectionRate / privilegedCohort.selectionRate).toFixed(3))
       : 1.0;
 
-    // Equal Opportunity Difference (Proxy estimation based on score gap)
-    calculatedEO = Number((calculatedSPD * 0.45).toFixed(3));
-
-    // Equalized Odds Difference
-    calculatedEOO = Number((Math.abs(calculatedSPD) * 0.75).toFixed(3));
-
-    // Calibration Impact
-    calculatedCAL = Number((Math.abs(calculatedSPD) * 0.22).toFixed(3));
+    if (hasPredictionMetrics) {
+      const validTPR = primaryCohorts.map(c => c.tpr).filter((v): v is number => v !== null && v !== undefined);
+      const validFPR = primaryCohorts.map(c => c.fpr).filter((v): v is number => v !== null && v !== undefined);
+      calculatedEO = validTPR.length >= 2 ? Math.max(...validTPR) - Math.min(...validTPR) : 0;
+      calculatedEOO = validTPR.length >= 2 && validFPR.length >= 2
+        ? Math.max(Math.max(...validTPR) - Math.min(...validTPR), Math.max(...validFPR) - Math.min(...validFPR)) : 0;
+      const groupBriers = sortedCohorts.map(c => c.brierScore).filter((v): v is number => v !== null && v !== undefined);
+      calculatedCAL = groupBriers.length >= 2 ? Math.max(...groupBriers) - Math.min(...groupBriers) : 0;
+    }
 
     // Individual Fairness (Consistency): k-Nearest Neighbors consistency on numeric features
     const numericCols = featureCols.filter(col => {
@@ -282,7 +375,7 @@ export function computeFairnessAnalysis(
 
       const vectors = sampleRows.map(r => ({
         vector: numericCols.map(c => (maxs[c] === mins[c] ? 0 : (Number(r[c]) - mins[c]) / (maxs[c] - mins[c]))),
-        label: isFavorableOutcome(r[targetCol]) ? 1 : 0
+        label: predictionCol ? (isFavorableOutcome(r[predictionCol]) ? 1 : 0) : scoreCol ? ((numericScore(r[scoreCol]) ?? 0) >= 0.5 ? 1 : 0) : (targetCol && isFavorableOutcome(r[targetCol]) ? 1 : 0)
       }));
 
       let consistentCount = 0;
@@ -365,7 +458,7 @@ export function computeFairnessAnalysis(
       value: calculatedDI,
       history: [calculatedDI - 0.04, calculatedDI - 0.02, calculatedDI + 0.02, calculatedDI - 0.01, calculatedDI],
       threshold: getDIThreshold(calculatedDI),
-      description: 'Ratio of positive outcome rates (EEOC 80% rule: must be ≥ 0.80 to avoid adverse impact liability).',
+      description: 'Ratio of positive outcome rates (EEOC 80% rule: must be â‰¥ 0.80 to avoid adverse impact liability).',
       plainEnglishDescription: calculatedDI < 0.80
         ? `Adverse Impact Detected: The unprivileged group approval rate is ${(calculatedDI * 100).toFixed(0)}% of the majority rate, failing the EEOC 80% legal test.`
         : 'Pass: Meets the EEOC 4/5ths legal guideline for nondiscriminatory selection.',
@@ -378,11 +471,12 @@ export function computeFairnessAnalysis(
       value: calculatedEO,
       history: [calculatedEO - 0.02, calculatedEO - 0.01, calculatedEO + 0.01, calculatedEO, calculatedEO],
       threshold: getEOThreshold(calculatedEO),
-      description: 'Difference in true positive rates for qualified candidates between groups.',
+      description: hasPredictionMetrics ? 'Maximum minus minimum true positive rate across demographic groups.' : 'Map a prediction column alongside ground truth to compute true positive rate differences.',
       plainEnglishDescription: Math.abs(calculatedEO) > 0.08
         ? 'Warning: Qualified members of underrepresented groups are being incorrectly denied.'
         : 'Pass: Qualified individuals across all demographics have roughly equal chances of approval.',
-      format: 'ratio'
+      format: 'ratio',
+      available: hasPredictionMetrics
     },
     {
       id: 'eoo',
@@ -391,11 +485,12 @@ export function computeFairnessAnalysis(
       value: calculatedEOO,
       history: [calculatedEOO - 0.03, calculatedEOO - 0.01, calculatedEOO + 0.02, calculatedEOO, calculatedEOO],
       threshold: calculatedEOO > thresholds.eo * 3 ? 'red' : calculatedEOO > thresholds.eo * 1.6 ? 'amber' : 'green',
-      description: 'Maximum disparity in error rates (False Positives and False Negatives) between groups.',
+      description: hasPredictionMetrics ? 'Maximum of the across-group TPR and FPR gaps.' : 'Map a prediction column alongside ground truth to compute equalized odds.',
       plainEnglishDescription: calculatedEOO > 0.10
         ? 'Warning: The model exhibits higher prediction error rates for some demographic groups.'
         : 'Pass: Model prediction accuracy is consistent across groups.',
-      format: 'ratio'
+      format: 'ratio',
+      available: hasPredictionMetrics
     },
     {
       id: 'cal',
@@ -404,9 +499,10 @@ export function computeFairnessAnalysis(
       value: calculatedCAL,
       history: [calculatedCAL - 0.01, calculatedCAL + 0.01, calculatedCAL, calculatedCAL, calculatedCAL],
       threshold: calculatedCAL > thresholds.eo * 1.6 ? 'amber' : 'green',
-      description: 'Difference between expected and actual outcome probabilities across demographic groups.',
+      description: scoreCol && targetCol ? 'Difference in Brier scores across groups; per-group calibration bins are available.' : 'Map a score (0â€“1) and ground-truth column to compute Brier calibration error.',
       plainEnglishDescription: 'Pass: Model confidence scores accurately represent true risk regardless of demographic.',
-      format: 'ratio'
+      format: 'ratio',
+      available: Boolean(scoreCol && targetCol)
     },
     {
       id: 'ind',
@@ -476,7 +572,7 @@ export function computeFairnessAnalysis(
           corr = totalVar > 0 ? Math.sqrt(betweenVar / totalVar) : 0;
         }
       } else {
-        // Categorical contingency association (Cramér's V proxy estimation)
+        // Categorical contingency association (CramÃ©r's V proxy estimation)
         const contingency: Record<string, Record<string, number>> = {};
         data.forEach(d => {
           const fv = String(d[feat]);
@@ -533,5 +629,11 @@ export function computeFairnessAnalysis(
     aggregateScore,
     biasBreakdown,
     proxyCorrelations
+    ,groundTruthColumn: targetCol,
+    predictionColumn: predictionCol,
+    scoreColumn: scoreCol,
+    hasPredictionMetrics,
+    referenceGroup: referenceGroupId ?? (cohorts.find(cohort => cohort.attribute === protectedCols[0] && cohort.selectionRate === Math.max(...cohorts.filter(item => item.attribute === protectedCols[0]).map(item => item.selectionRate))) ? `${protectedCols[0]}:${cohorts.filter(cohort => cohort.attribute === protectedCols[0]).reduce((a, b) => a.selectionRate >= b.selectionRate ? a : b).value}` : null)
   };
 }
+
